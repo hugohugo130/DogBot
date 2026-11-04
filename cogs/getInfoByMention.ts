@@ -2,6 +2,8 @@ import util from "node:util";
 import {
     Events,
     Message,
+    type MessageCreateOptions,
+    type MessageReplyOptions,
 } from "discord.js";
 
 import {
@@ -16,18 +18,23 @@ import {
 import DogClient from "../utils/customs/client.js";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
 
+type MessageOptions = MessageCreateOptions & MessageReplyOptions;
+
 const logger = get_logger();
 
-const name = Events.MessageCreate;
+export const name = Events.MessageCreate;
 
-/**
- *
- * @param {DogClient} client
- * @param {Message} message
- */
-const execute = async function (client, message) {
+export const execute = async function (
+    client: DogClient,
+    message: Message
+): Promise<void> {
     try {
-        if (message.content.trim().toLowerCase() !== `<@${client.user?.id}>`) return;
+        if (
+            !client.user
+            || message.content !== `<@${client.user.id}>`
+            || message.embeds.length
+            || message.components.length
+        ) return;
 
         const InfoEmbed = new EmbedBuilder()
             .setColor(embed_default_color)
@@ -44,16 +51,19 @@ const execute = async function (client, message) {
             .setFooter({ text: `在 ${(await client.getAllGuilds()).length} 個伺服器裡為大家服務 :D` })
             .setEmbedAuthor(client);
 
-        const responseData = { embeds: [InfoEmbed] };
-        if ('send' in message.channel) await message.channel.send(responseData);
-        else if (message.reply) await message.reply(responseData);
+        const responseData: MessageOptions = {
+            embeds: [InfoEmbed],
+        };
+
+        if (message.channel.isSendable())
+            await message.channel.send(responseData);
+        else
+            await message.reply(responseData);
     } catch (err) {
         const errorStack = util.inspect(err, { depth: null });
         if (errorStack.includes("Missing Access")) return;
 
-        logger.error(`處理訊息時錯誤: ${errorStack}`);
+        logger.error(`處理tag訊息時發生錯誤: ${errorStack}`);
         await message.reply({ embeds: await get_loophole_embed(err instanceof Error ? err : errorStack, null, client) });
     };
-}
-
-export { name, execute };
+};
