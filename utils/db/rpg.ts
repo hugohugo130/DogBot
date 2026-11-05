@@ -21,6 +21,7 @@ import {
     TABLES,
 } from "./config.ts";
 import {
+    RPGPrivacy,
     type FoodKey,
     type RPGCooldownKeys,
 } from "../rpg.ts";
@@ -548,6 +549,27 @@ export async function delete_user_privacy(userid: string): Promise<void> {
         command,
         [userid],
     );
+};
+
+export async function in_privacy(userid: string, key: RPGPrivacy): Promise<boolean> {
+    const table_name = "rpg_user_privacy" as const satisfies typeof TABLES[number];
+
+    const command = `
+        SELECT EXISTS (
+            SELECT 1
+            FROM ${table_name}
+            WHERE user_id = $1
+                AND privacy_key = $2
+        ) AS exists
+    `;
+
+    const pool = getPool();
+    const { rows } = await pool.query<{ exists: boolean }>(
+        command,
+        [userid, key],
+    );
+
+    return rows[0]?.exists ?? false;
 };
 
 // #endregion [rpg_user_privacy]
