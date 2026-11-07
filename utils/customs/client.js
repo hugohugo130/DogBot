@@ -69,6 +69,7 @@ class DogClient extends Client {
                 GatewayIntentBits.DirectMessages,
                 GatewayIntentBits.MessageContent,
                 GatewayIntentBits.GuildVoiceStates,
+                GatewayIntentBits.GuildPresences,
             ],
             partials: [
                 Partials.Channel,
