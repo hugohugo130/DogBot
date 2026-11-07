@@ -484,6 +484,7 @@ export async function process_send_queue() {
                     flags: MessageFlags.SuppressNotifications
                 });
             } else if (typeof message === "string") {
+                if (message.length > 6000) continue;
                 await send_msg(channel, level, color, logger_name, message, timestamp);
             };
         } catch (error) {

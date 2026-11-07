@@ -149,6 +149,7 @@ import {
 } from "../../utils/db/tables.ts";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 import DogClient from "../../utils/customs/client.js";
+import { getPlayBatchModal, isValidMode } from "../../slashcmd/music/playbatch.ts";
 
 /** @import { HelpCommands, ValidGuideCategory } from "../../utils/types.d.ts" */
 
@@ -1260,9 +1261,8 @@ export async function execute(client, interaction) {
                 break;
             }
             case "cancel": {
-                const emoji_cross = await get_emoji("crosS", client);
-
                 const [special = null] = otherCustomIDs;
+                const emoji_cross = await get_emoji("crosS", client);
 
                 const embed = new EmbedBuilder()
                     .setColor(embed_error_color)
@@ -2475,7 +2475,8 @@ export async function execute(client, interaction) {
                 break;
             }
             case "music": {
-                const [feature, options = null] = otherCustomIDs;
+                const [feature, ...args] = otherCustomIDs;
+                const [options = null] = args;
 
                 const guildId = guild?.id;
                 if (!guildId) return;
@@ -2483,7 +2484,7 @@ export async function execute(client, interaction) {
                 const queue = getQueue(guildId);
 
                 const notPlayingEmbed = await noMusicIsPlayingEmbed(queue, interaction, client);
-                if (notPlayingEmbed && !["loop", "trending", "disconnect"].includes(feature)) {
+                if (notPlayingEmbed && !["loop", "trending", "disconnect", "playbatch_continue", "playbatch_cancel"].includes(feature)) {
                     return await interaction.update({ content: "", embeds: [notPlayingEmbed] });
                 };
 
@@ -2625,6 +2626,47 @@ export async function execute(client, interaction) {
                             content: `${emoji_bin} | ${user.username} 清空了佇列`,
                             embeds: [],
                         });
+                        break;
+                    }
+
+                    case "playbatch_continue": {
+                        const [mode, total_amount_str, current_str = "0", sessionID] = args;
+                        if (!isValidMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
+
+                        if (!mode || !total_amount_str || !sessionID) throw new Error("Not enough args");
+                        const current = parseInt(current_str) || 0;
+                        const total_amount = parseInt(total_amount_str) || 0;
+
+                        const modal = getPlayBatchModal(mode, total_amount, current, sessionID);
+                        await interaction.showModal(modal);
+                        break;
+                    }
+
+                    case "playbatch_cancel": {
+                        const [mode, sessionID] = args;
+                        if (!mode || !sessionID) throw new Error("Not enough args");
+                        if (!isValidMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
+
+                        switch (mode) {
+                            case "url": {
+                                client.music_playbatch_cache_url.delete(sessionID);
+                                break;
+                            }
+
+                            case "file": {
+                                client.music_playbatch_cache_file.delete(sessionID);
+                                break;
+                            }
+                        }
+                        const emoji_cross = await get_emoji("crosS", client);
+
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 操作取消`)
+                            .setEmbedFooter(interaction);
+
+                        await interaction.update({ content: null, embeds: [embed], components: [] });
+                        break;
                     }
                 };
 
@@ -2679,7 +2721,7 @@ export async function execute(client, interaction) {
                     const emoji_cross = await get_emoji("crosS", client);
 
                     const textDisplay = new TextDisplayBuilder()
-                        .setContent(`**${emoji_cross} | 烹飪失敗**\n你的${food_name}燒焦了，下次炒快點！`)
+                        .setContent(`** ${emoji_cross} | 烹飪失敗 **\n你的${food_name}燒焦了，下次炒快點！`)
 
                     const section = new SectionBuilder()
                         .addTextDisplayComponents(textDisplay)
@@ -2767,7 +2809,7 @@ export async function execute(client, interaction) {
                     ...items.map(({ name, amount }) => inventory.add_item(name, amount)),
                 ]);
 
-                const textDisplay = new TextDisplayBuilder().setContent(`**${emoji_check} | 成功取回 ${items.map(item => `${item.amount} 個 ${get_name_of_id(item.name)}`).join(", ")}**`);
+                const textDisplay = new TextDisplayBuilder().setContent(`** ${emoji_check} | 成功取回 ${items.map(item => `${item.amount} 個 ${get_name_of_id(item.name)}`).join(", ")} ** `);
 
                 await interaction.followUp({ components: [textDisplay], flags: MessageFlags.IsComponentsV2 });
 

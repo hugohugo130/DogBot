@@ -9,9 +9,10 @@ import {
     StreamType,
     AudioResource,
     PlayerSubscription,
+    VoiceConnectionStatus,
 } from "@discordjs/voice";
 import {
-    fileTypeFromStream,
+    fileTypeFromBuffer,
 } from "file-type";
 import {
     PassThrough,
@@ -21,6 +22,9 @@ import {
     spawn,
     exec as callbackExec
 } from "node:child_process";
+import {
+    IncomingMessage,
+} from "node:http";
 import {
     Collection,
     VoiceChannel,
@@ -80,6 +84,7 @@ const loopStatus = Object.freeze({
 const queueListTrackPerPage = 7;
 
 const DEBUG = false;
+const fetchAudioStreamDEBUG = false;
 
 // SoundCloudTrack Object Example
 /*
@@ -274,7 +279,7 @@ class MusicTrack {
         /** @type {boolean} */
         this._streamPreparing = false;
 
-        this.prepareStream().catch(() => { });
+        // this.prepareStream().catch(() => { });
     };
 
     toJSON() {
@@ -322,6 +327,11 @@ class MusicTrack {
             this._streamPreparing = true;
 
             if (force || !this.stream || this.stream.closed) {
+                if (this.stream && !this.stream.destroyed) {
+                    if (DEBUG) logger.debug(`[track ${this.id}] replacing old stream (destroy old)`);
+                    this.stream.destroy();
+                };
+
                 [this.stream, this.streamType] = await getStream({
                     track: this,
                     source: this.source,
@@ -410,9 +420,22 @@ class MusicQueue {
         /** @type {boolean} */
         this.destroying = false;
 
-        this.player.on("error", async (error) => {
+        this.player.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
             const errorStack = util.inspect(error, { depth: 10 });
             logger.error(`[${this.guildID}] 播放音樂時發生錯誤: ${errorStack}`);
+
+            const isNetworkError =
+                error.message === "aborted"
+                || error.message?.includes("Premature close")
+                || error.code === "ECONNRESET"
+                || error.code === "ETIMEDOUT"
+                || error.code === "EPIPE";
+
+            if (isNetworkError) {
+                // 不銷毀隊列；player 出錯後會自動進入 Idle，
+                // stateChange 裡的 nextTrack() 會自動播放下一首
+                return;
+            };
 
             if (this.textChannel?.send) {
                 const emoji_cross = await get_emoji("crosS", client);
@@ -535,6 +558,15 @@ class MusicQueue {
     debug = (msg) => logger.debug(`[${this.guildID}] ${msg}`);
 
     /**
+     * @param {VoiceConnection | null | undefined} conn
+     * @returns {void}
+     */
+    #safeDestroyConnection(conn) {
+        if (!conn || conn.state.status === VoiceConnectionStatus.Destroyed) return;
+        conn.destroy();
+    };
+
+    /**
      * 將音樂加入佇列
      * @param {MusicTrack} track
      * @param {number | null} [insert_at] - 要插入的位置(索引)，預設在結尾
@@ -554,10 +586,24 @@ class MusicQueue {
      * @returns {Promise<void>}
      */
     async addOrPlay(track, insert_at = null) {
-        if (!this.playing) {
+        if (!this.playing && !this.play_lock) {
             await this.play(track);
         } else {
             this.addTrack(track, insert_at);
+        };
+    };
+
+    /**
+     * @param {MusicTrack[]} tracks
+     * @param {boolean} [playifPossible]
+     */
+    async addTracks(tracks, playifPossible = false) {
+        for (const track of tracks) {
+            if (playifPossible) {
+                await this.addOrPlay(track);
+            } else {
+                this.addTrack(track);
+            };
         };
     };
 
@@ -842,7 +888,7 @@ class MusicQueue {
      */
     setConnection(connection) {
         const oldConncetion = this.connection;
-        oldConncetion?.destroy();
+        this.#safeDestroyConnection(oldConncetion);
 
         this.connection = connection;
         if (DEBUG) {
@@ -880,7 +926,7 @@ class MusicQueue {
         this.player.removeAllListeners();
         this.unsubscribe();
         this.stopPlaying(true);
-        this.connection?.destroy();
+        this.#safeDestroyConnection(this.connection);
 
         queues.delete(this.guildID);
     };
@@ -1152,11 +1198,84 @@ export async function withTimeout(promiseOrFn, ms, error = true) {
     };
 };
 
+/**
+ * @param {Readable} stream
+ * @param {number} maxBytes
+ * @param {number} timeoutMs
+ * @returns {Promise<{ head: Buffer<ArrayBuffer>, ended: boolean }>}
+ */
+function readHead(stream, maxBytes, timeoutMs) {
+    return new Promise((resolve, reject) => {
+        /** @type {Buffer[]} */
+        const chunks = [];
+        let total = 0;
+        let settled = false;
+
+        const cleanup = () => {
+            clearTimeout(timer);
+            stream.off("readable", onReadable);
+            stream.off("end", onEnd);
+            stream.off("error", onError);
+        };
+
+        /**
+         * @param {unknown} err
+         * @param {boolean} [ended]
+         */
+        const finish = (err, ended = false) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+
+            if (err) {
+                reject(err);
+                return;
+            };
+
+            resolve({
+                head: Buffer.concat(chunks, total),
+                ended: ended || stream.readableEnded,
+            });
+        };
+
+        const onReadable = () => {
+            try {
+                let chunk;
+                while ((chunk = stream.read()) !== null) {
+                    chunks.push(chunk);
+                    total += chunk.length;
+
+                    if (total >= maxBytes) {
+                        finish(null, false);
+                        return;
+                    };
+                };
+            } catch (err) {
+                finish(err);
+            };
+        };
+
+        const onEnd = () => finish(null, true);
+        /** @param {Error} err */
+        const onError = (err) => finish(err);
+
+        // timeout 時保留已讀 head
+        const timer = setTimeout(() => finish(null, false), timeoutMs);
+
+        stream.on("readable", onReadable);
+        stream.once("end", onEnd);
+        stream.once("error", onError);
+    });
+};
+
 const MAX_REDIRECTS = 5;
+const HEAD_BYTES = 16 * 1024;   // 16 KB
+const HEAD_TIMEOUT_MS = 3_000; // 3s
 const USER_AGENT =
     "Mozilla/5.0 (Linux; Android 15; SM-S931B Build/AP3A.240905.015.A2; wv) " +
     "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 " +
     "Chrome/127.0.6533.103 Mobile Safari/537.36";
+let __streamSeq = 0;
 
 /**
  * @param {string} original_url - 音檔網址
@@ -1173,14 +1292,32 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
         throw new Error("Too many redirects");
     };
 
+    const controller = new AbortController();
+    const headersTimeout = setTimeout(() => controller.abort(), 30_000)
+
     // 2. 發送請求
-    const response = await axios.get(original_url, {
-        headers: { "User-Agent": USER_AGENT },
-        responseType: "stream",
-        maxRedirects: 0,             // 禁止 axios 自動跟隨重定向
-        validateStatus: () => true,  // 不因非 2xx 拋錯，自己處理狀態碼
-        timeout: 30_000,
-    });
+    let response;
+    try {
+        response = await axios.get(original_url, {
+            headers: {
+                "User-Agent": USER_AGENT,
+                "Accept": "audio/*,*/*;q=0.8",
+            },
+            responseType: "stream",
+            maxRedirects: 0,             // 禁止 axios 自動跟隨重定向
+            validateStatus: () => true,  // 不因非 2xx 拋錯，自己處理狀態碼
+            signal: controller.signal,
+        });
+    } catch (err) {
+        clearTimeout(headersTimeout);
+        if (err instanceof Error && err.message.includes("canceled")) {
+            throw new Error(`等待響應頭超時 (30s): ${original_url}`, { cause: err });
+        };
+
+        throw err;
+    } finally {
+        clearTimeout(headersTimeout);
+    };
 
     const statusCode = response.status;
 
@@ -1192,7 +1329,13 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
         const location = response.headers["location"];
         if (!location) throw new Error("Redirect without location");
 
-        const redirectUrl = new URL(location, original_url).href;
+        let redirectUrl;
+        try {
+            redirectUrl = new URL(location, original_url).href;
+        } catch {
+            throw new Error("Invalid redirect location");
+        };
+
         if (!(await isSafeURL(redirectUrl))) {
             throw new Error("Unsafe redirect blocked");
         };
@@ -1205,44 +1348,75 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
         throw new Error(response.statusText || `HTTP ${statusCode}`);
     };
 
-    const stream = response.data;
-    if (!stream) throw new Error("Received no stream");
+    /** @type {IncomingMessage} */
+    const source = response.data;
+    if (!source) throw new Error("Received no stream");
 
-    // 4. 用 PassThrough 分流：一份偵測檔案類型，一份回傳給呼叫者
-    const typeDetectionStream = new PassThrough();
-    const playableStream = new PassThrough();
+    // 4. 用 buffer 檢測，避免 fileTypeFromStream 吃掉原始流
+    const { head, ended } = await readHead(source, HEAD_BYTES, HEAD_TIMEOUT_MS);
 
-    stream.pipe(typeDetectionStream);
-    stream.pipe(playableStream);
-
-    // 來源串流錯誤時，轉發給兩個分流
-    stream.on("error", (/** @type {Error} */ err) => {
-        typeDetectionStream.destroy(err);
-        playableStream.destroy(err);
-    });
-
-    /** @type {import("file-type").FileTypeResult | null} */
+    /** @type {import("file-type").FileTypeResult | undefined} */
     let fileType;
-    try {
-        fileType = await withTimeout(
-            fileTypeFromStream(Readable.toWeb(typeDetectionStream)),
-            10_000,
-            false,
-        ) ?? null;
-    } finally {
-        // 偵測完成，不再需要此分流
-        typeDetectionStream.destroy();
+    if (head.length > 0) {
+        try {
+            fileType = await fileTypeFromBuffer(head);
+        } catch {
+            fileType = undefined;
+        };
     };
 
     const ext = fileType?.ext || null;
-    const mime = fileType?.mime?.replace("video/", "audio/") || null;
+    const mime = fileType?.mime?.replace(/^video\//, "audio/") || null;
 
     if (mime && !mime.startsWith("audio/")) {
-        playableStream.destroy();
+        source.destroy();
         throw new Error("Not an audio stream");
     };
 
-    return [playableStream, { ext, mime }];
+    const out = new PassThrough();
+    const seq = ++__streamSeq;
+    if (fetchAudioStreamDEBUG) logger.debug(`[stream #${seq}] created`);
+
+    // 5. 把已讀的 head 寫回給呼叫者
+    if (head.length > 0) {
+        out.write(head);
+    };
+
+    if (ended) {
+        out.end();
+    } else {
+        source.on("error", (/** @type {NodeJS.ErrnoException} */ err) => {
+            if (out.destroyed) return;
+            if (fetchAudioStreamDEBUG) logger.debug(`[stream #${seq}] 中斷: ${err.message}`);
+            const isNetworkError = (
+                err.message === "aborted"
+                || err.message?.includes("Premature close")
+                || err.code === "ECONNRESET"
+                || err.code === "ETIMEDOUT"
+                || err.code === "EPIPE"
+            );
+
+            if (isNetworkError) {
+                if (!out.writableEnded) {
+                    try { out.end(); } catch { /* noop */ };
+                };
+
+                return;
+            };
+
+            out.destroy(err);
+        });
+
+        // 呼叫者主動 destroy / close 時，釋放來源流
+        out.on("close", () => {
+            if (fetchAudioStreamDEBUG) logger.debug(`[stream #${seq}] out close, source.complete=${source.complete}, out.destroyed=${out.destroyed}`);
+            if (!source.destroyed) source.destroy();
+        });
+
+        source.pipe(out);
+    };
+
+    return [out, { ext, mime }];
 };
 
 /**

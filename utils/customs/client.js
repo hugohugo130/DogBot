@@ -128,9 +128,17 @@ class DogClient extends Client {
         /** @type {Collection<string, Locale>} */
         this.locales = new Collection();
 
-        //                   GuildID Timestamp(ms)
+        //                   GuildID  Timestamp(ms)
         /** @type {Collection<string, number>} */
         this.counting_warning_cooldown = new Collection();
+
+        //                   SessionID
+        /** @type {Collection<string, import("../../slashcmd/music/playbatch.ts").PlayBatchCache>} */
+        this.music_playbatch_cache_url = new Collection();
+
+        //                   SessionID
+        /** @type {Collection<string, import("../../slashcmd/music/playbatch.ts").PlayBatchCache>} */
+        this.music_playbatch_cache_file = new Collection();
 
 
         /** @type {string} */

@@ -5,6 +5,7 @@ import {
 import {
     joinVoiceChannel,
     getVoiceConnection,
+    VoiceConnectionStatus,
 } from "@discordjs/voice";
 
 import {
@@ -90,7 +91,12 @@ export const joinSlash = {
 
             const validNow = await queue.isConnectionValid();
             if (!validNow) {
-                queue.connection?.destroy();
+                if (
+                    queue.connection
+                    && queue.connection.state.status !== VoiceConnectionStatus.Destroyed
+                ) {
+                    queue.connection.destroy();
+                };
 
                 queue.setConnection(joinVoiceChannel(VCJoinConfig(voiceChannel, guild)));
             };
