@@ -11,6 +11,7 @@ import {
 
 export async function validateTableCreateSql() {
     const logger = get_logger();
+    let error = false;
 
     for (const table of TABLES) {
         const sql = TABLES_METADATA[table]?.CREATE;
@@ -20,7 +21,10 @@ export async function validateTableCreateSql() {
             await parse(sql);
         } catch (err) {
             const error_msg = err instanceof Error ? err.message : String(err)
-            logger.warn(`{${table}} SQL 驗證失敗：\n${error_msg}`)
+            logger.error(`{${table}} SQL 驗證失敗：\n${error_msg}`)
+            error = true;
         };
     };
+
+    if (error) process.exit(1);
 };
