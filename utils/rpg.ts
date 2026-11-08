@@ -43,6 +43,7 @@ import {
     failed,
     type ProbKey,
     max_hunger,
+    get_upgrade_xp_amount,
 } from "./config.ts";
 import {
     get_lang_data,
@@ -60,6 +61,7 @@ import {
     load_rpg_data,
     load_user_counts,
     load_user_privacy,
+    type Intimacy,
 } from "./db/rpg.ts";
 import type {
     JobNames,
@@ -2126,6 +2128,13 @@ export const get_fightjob_name = (fj_id: string, locale: Locale | null = null): 
  * Get the translation of a job by its ID
  */
 export const get_job_name = (job_id: import("./types").JobNames, locale: Locale | null = null): string => get_lang_data(locale, "job_name", job_id);
+
+export const get_intimacy_str = (intimacy: Intimacy): string => {
+    const { lvl, xp } = intimacy;
+    const need = get_upgrade_xp_amount(lvl);
+
+    return `親密度: Lv.${lvl} (${xp}/${need} XP)`;
+};
 
 export const valid_job_id = (job_id: string): job_id is import("./types").JobNames => job_id in jobs;
 

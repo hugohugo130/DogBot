@@ -58,6 +58,7 @@ import {
     getCooldownCommandEmbed,
     isRPGCooldownKey,
     try_get_fed_by_partner,
+    get_intimacy_str,
 } from "../../utils/rpg.ts";
 import {
     load_shop_data,
@@ -99,6 +100,8 @@ import {
     getAutoEatOrder,
     load_partner,
     set_partner_feed_time,
+    add_random_intimacy,
+    get_intimacy,
 } from "../../utils/db/rpg.ts";
 import {
     withTimeout,
@@ -252,16 +255,25 @@ async function redirect({ client, message, command, mode = 0 }) {
 
 /**
  * Get the embed for showing marry info of a user
+ * @param {string} source_user_id
  * @param {import("../../utils/config").MarryInfo} marry_info
  * @param {BaseInteraction | null} [interaction]
  * @param {DogClient | null} [client]
  * @returns {Promise<EmbedBuilder>}
  */
-async function show_marry_info(marry_info, interaction = null, client = global._client) {
-    const { status: married, time } = marry_info;
+async function show_marry_info(source_user_id, marry_info, interaction = null, client = global._client) {
+    const { status: married, with: marry_with, time } = marry_info;
     if (!married || !time) throw new Error("not married and triggered show_marry_info");
 
-    const emoji_check = await get_emoji("check", client);
+    const [
+        emoji_check,
+        intimacy,
+    ] = await Promise.all([
+        get_emoji("check", client),
+        get_intimacy(source_user_id, marry_with),
+    ]);
+
+    const intimacyStr = get_intimacy_str(intimacy);
     const marryTime = convertToSecondTimestamp(time);
 
     const embed = new EmbedBuilder()
@@ -270,7 +282,8 @@ async function show_marry_info(marry_info, interaction = null, client = global._
         .setDescription(`
 你和 <@${marry_info.with}> ❤️
 
-結婚紀念日 - <t:${marryTime}:R>`
+結婚紀念日 - <t:${marryTime}:R>
+${intimacyStr}`
         )
         .setEmbedFooter(interaction);
 
@@ -279,16 +292,25 @@ async function show_marry_info(marry_info, interaction = null, client = global._
 
 /**
  * Get the embed for showing third party info of a user
+ * @param {string} source_user_id
  * @param {import("../../utils/config").ThirdPartyInfo} TP_info
  * @param {BaseInteraction | null} [interaction]
  * @param {DogClient | null} [client]
  * @returns {Promise<EmbedBuilder>}
  */
-async function show_TP_info(TP_info, interaction = null, client = global._client) {
-    const { status, time } = TP_info;
+async function show_TP_info(source_user_id, TP_info, interaction = null, client = global._client) {
+    const { status, with: TP_with, time } = TP_info;
     if (!status || !time) throw new Error(`status is ${status} and triggered show_TP_info`);
 
-    const emoji_check = await get_emoji("check", client);
+    const [
+        emoji_check,
+        intimacy,
+    ] = await Promise.all([
+        get_emoji("check", client),
+        get_intimacy(source_user_id, TP_with),
+    ]);
+
+    const intimacyStr = get_intimacy_str(intimacy);
     const marryTime = convertToSecondTimestamp(time);
 
     const embed = new EmbedBuilder()
@@ -297,7 +319,8 @@ async function show_TP_info(TP_info, interaction = null, client = global._client
         .setDescription(`
 你和 <@${TP_info.with}> ❤️
 
-小三紀念日 - <t:${marryTime}:R>`
+小三紀念日 - <t:${marryTime}:R>
+${intimacyStr}`
         )
         .setEmbedFooter(interaction);
 
@@ -1922,7 +1945,7 @@ ${emoji_slash} 正在努力轉移部分功能的指令到斜線指令
         const target_user = target_users.first();
         if (!target_user) {
             const embed = married
-                ? await show_marry_info(marry_info, null, client)
+                ? await show_marry_info(message.author.id, marry_info, null, client)
                 : (new EmbedBuilder()
                     .setColor(embed_error_color)
                     .setTitle(`${emoji_cross} | 錯誤的使用者`)
@@ -2066,7 +2089,7 @@ ${emoji_slash} 正在努力轉移部分功能的指令到斜線指令
         const target_user = target_users.first();
         if (!target_user) {
             const embed = status
-                ? await show_TP_info(TP, null, client)
+                ? await show_TP_info(message.author.id, TP, null, client)
                 : (new EmbedBuilder()
                     .setColor(embed_error_color)
                     .setTitle(`${emoji_cross} | 錯誤的使用者`)
@@ -2588,7 +2611,8 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             extra_embeds.push(embed);
         };
 
-        await Promise.all([
+        const [intimacy_added] = await Promise.all([
+            add_random_intimacy(original_user.id, target_user.id, add),
             inventory.subtract_item(food_id, eat_amount),
             t_rpg_data.add_hunger(newadd),
             set_partner_feed_time(target_user.id),
@@ -2597,7 +2621,10 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
         const embed = new EmbedBuilder()
             .setColor(embed_default_color)
             .setTitle(`${emoji_drumstick} | 成功進食`)
-            .setDescription(`你餵給 ${target_user.toString()} \`${eat_amount}\` 個 \`${food_name}\`，他的體力值增加到了 \`${t_rpg_data.hunger}\``)
+            .setDescription(`
+你餵給 ${target_user.toString()} \`${eat_amount}\` 個 \`${food_name}\`，他的體力值增加到了 \`${t_rpg_data.hunger}\`
+-# 你與對方的親密度增加了 \`${intimacy_added}\` 點
+`)
             .setEmbedFooter(original_user.id);
 
         const embeds = [embed, ...extra_embeds];

@@ -15,16 +15,28 @@ import {
     type RPGFeedSettingsSQLRow,
 } from "./tables.ts";
 import {
+    base_intimacy_xp,
+    get_upgrade_xp_amount,
+    intimacy_xp_boost_food,
+    intimacy_xp_boost_lvl,
+    random_intimacy_range,
     type TransactionsInfo,
 } from "../config.ts";
 import {
     TABLES,
 } from "./config.ts";
 import {
+    food_data,
     RPGPrivacy,
     type FoodKey,
     type RPGCooldownKeys,
 } from "../rpg.ts";
+import {
+    randint,
+} from "../random.js";
+import type {
+    ValueOf,
+} from "../types.d.ts";
 
 // #region [rpg_users]
 
@@ -879,17 +891,22 @@ export async function setAutoEatOrder(userid: string, foodKeys: import("../rpg")
 
 // #region [rpg_partner]
 
+export interface Intimacy {
+    lvl: number,
+    xp: number,
+};
+
 export async function load_partner(userid: string): Promise<RPGPartner> {
     const table_name = "rpg_partner" as const satisfies typeof TABLES[number];
 
     const pool = getPool();
-    const { rows } = await pool.query(`
-        SELECT boss_id, member_id
+    const { rows } = await pool.query<RPGPartnerSQLRow>(`
+        SELECT boss_id, member_id, last_fed_at
         FROM ${table_name}
         WHERE boss_id = $1::bigint
             OR member_id = $1::bigint
     `, [userid],
-    ) as { rows: RPGPartnerSQLRow[] };
+    );
 
     return new RPGPartner(userid, rows);
 };
@@ -907,6 +924,147 @@ export async function set_partner_feed_time(userid: string): Promise<void> {
 };
 
 // #endregion [rpg_partner]
+
+// #region [rpg_intimacy]
+
+function orderPair(a: string, b: string): [string, string] {
+    return BigInt(a) < BigInt(b) ? [a, b] : [b, a];
+};
+
+export async function get_intimacy(userA: string, userB: string): Promise<Intimacy> {
+    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+
+    if (userA === userB) throw new Error("two users must be different");
+
+    const pool = getPool();
+    const [low, high] = orderPair(userA, userB);
+    const { rows } = await pool.query<{
+        intimacy_lvl: number;
+        intimacy_xp: number;
+    }>(`
+        SELECT intimacy_lvl, intimacy_xp
+        FROM ${table_name}
+        WHERE user_id_low = $1::bigint AND user_id_high = $2::bigint
+        LIMIT 1
+    `, [low, high],
+    );
+
+    const row = rows[0];
+    if (!row) {
+        return { lvl: 0, xp: 0 };
+    };
+
+    return {
+        lvl: Number(row.intimacy_lvl),
+        xp: Number(row.intimacy_xp),
+    };
+};
+
+export async function set_intimacy(
+    userA: string,
+    userB: string,
+    intimacy: Intimacy,
+): Promise<void> {
+    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+
+    if (userA === userB) {
+        throw new Error("Cannot set intimacy with self");
+    };
+
+    const { lvl, xp } = intimacy;
+
+    if (!Number.isInteger(lvl) || lvl < 0) {
+        throw new Error("Intimacy level must be a non-negative integer");
+    };
+    if (!Number.isInteger(xp) || xp < 0) {
+        throw new Error("Intimacy XP must be a non-negative integer");
+    };
+
+    const pool = getPool();
+    const [low, high] = orderPair(userA, userB);
+    await pool.query(`
+        INSERT INTO ${table_name} (user_id_low, user_id_high, intimacy_lvl, intimacy_xp)
+        VALUES ($1::bigint, $2::bigint, $3::smallint, $4::integer)
+        ON CONFLICT (user_id_low, user_id_high)
+        DO UPDATE SET   intimacy_lvl = EXCLUDED.intimacy_lvl,
+                        intimacy_xp  = EXCLUDED.intimacy_xp
+    `, [low, high, lvl, xp],
+    );
+};
+
+/** @returns {Promise<number>} added random xp */
+export async function add_random_intimacy(
+    userA: string,
+    userB: string,
+    food_hunger: ValueOf<typeof food_data>,
+): Promise<number> {
+    const [min, maxInclusive] = random_intimacy_range;
+
+    const intimacy = await get_intimacy(userA, userB);
+    const { lvl, xp: current_xp } = intimacy;
+    const randomXP = randint(min, maxInclusive);
+    const xpToAdd = (
+        base_intimacy_xp +
+        randomXP +
+        (intimacy_xp_boost_food * (Number(food_hunger) || 0)) +
+        (intimacy_xp_boost_lvl * lvl)
+    );
+
+    intimacy.xp = current_xp + xpToAdd;
+    while (true) {
+        const upgradeReq = get_upgrade_xp_amount(intimacy.lvl);
+        if (intimacy.xp < upgradeReq) break;
+        intimacy.xp -= upgradeReq;
+        intimacy.lvl += 1;
+    };
+
+    await set_intimacy(userA, userB, intimacy);
+    return xpToAdd;
+};
+
+export async function get_intimacies_with(
+    userId: string,
+    otherIds: string[],
+): Promise<Map<string, Intimacy>> {
+    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+
+    const result = new Map<string, Intimacy>();
+    if (!otherIds.length) return result;
+
+    const pool = getPool();
+    const { rows } = await pool.query<{
+        user_id_low: string;
+        user_id_high: string;
+        intimacy_lvl: number;
+        intimacy_xp: number;
+    }>(`
+        SELECT user_id_low, user_id_high, intimacy_lvl, intimacy_xp
+        FROM ${table_name}
+        WHERE (user_id_low  = $1::bigint AND user_id_high = ANY($2::bigint[]))
+            OR (user_id_high = $1::bigint AND user_id_low  = ANY($2::bigint[]))
+    `, [userId, otherIds],
+    );
+
+    for (const row of rows) {
+        const other = row.user_id_low === userId
+            ? row.user_id_high
+            : row.user_id_low;
+
+        result.set(other, {
+            lvl: Number(row.intimacy_lvl),
+            xp: Number(row.intimacy_xp),
+        });
+    };
+
+    // 沒記錄的補 0
+    for (const id of otherIds) {
+        if (!result.has(id)) result.set(id, { lvl: 0, xp: 0 });
+    };
+
+    return result;
+};
+
+// #endregion [rpg_intimacy]
 
 // #region [rpg_feed_settings]
 

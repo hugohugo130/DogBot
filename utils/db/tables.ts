@@ -121,6 +121,7 @@ export type RPGAutoEatSQLRow = (BaseData & {
 export type RPGPartnerSQLRow = ({
     boss_id: string,
     member_id: string,
+    last_fed_at: Date | null,
 });
 
 export type RPGFeedSettingsSQLRow = ({
@@ -196,6 +197,9 @@ interface RPGPartnerReturnFailed {
     ok: false;
     code: RPGPartnerReturnCode;
     ps: string;
+};
+interface PartnerMemberInfo {
+    lastFedAt: Date | null;
 };
 
 type RPGPartnerReturn =
@@ -727,13 +731,21 @@ export class RPGPartner {
     readonly #userId: string;
     #bossOf: Map<string, string> = new Map();          // memberId -> bossId
     #membersOf: Map<string, Set<string>> = new Map();  // bossId -> Set<memberId>
+    #memberInfo: Map<string, PartnerMemberInfo> = new Map();
     #tableID = "rpg_partner" as const satisfies typeof TABLES[number];
 
-    constructor(userId: string, rows?: readonly Pick<RPGPartnerSQLRow, "boss_id" | "member_id">[] | null) {
+    constructor(
+        userId: string,
+        rows?: readonly RPGPartnerSQLRow[] | null,
+    ) {
         this.#userId = userId;
         if (!rows) return;
-        for (const { boss_id, member_id } of rows) {
+        for (const row of rows) {
+            const { boss_id, member_id, last_fed_at } = row;
             this.#link(boss_id, member_id);
+            this.#memberInfo.set(member_id, {
+                lastFedAt: last_fed_at,
+            });
         };
     };
 
@@ -756,6 +768,10 @@ export class RPGPartner {
 
         set.delete(memberId);
         if (set.size === 0) this.#membersOf.delete(bossId);
+    };
+
+    getMemberInfo(memberId: string): PartnerMemberInfo | null {
+        return this.#memberInfo.get(memberId) ?? null;
     };
 
     /** 邀請某人成為夥伴 */
@@ -781,12 +797,14 @@ export class RPGPartner {
         await pool.query(`
             INSERT INTO ${this.#tableID} (boss_id, member_id)
             VALUES ($1::bigint, $2::bigint)
-            `,
-            [bossId, memberId],
+        `, [bossId, memberId],
         );
 
         // 4. 建立關係
         this.#link(bossId, memberId);
+        this.#memberInfo.set(memberId, {
+            lastFedAt: null,
+        });
 
         return { ok: true };
     };
@@ -810,7 +828,10 @@ export class RPGPartner {
         // 2. 解除關係
         this.#unlink(bossId, memberId);
 
-        // 3. 解除 autoeat 餵食關係
+        // 3. 移除 memberInfo
+        this.#memberInfo.delete(memberId);
+
+        // 4. 解除 autoeat 餵食關係
         await remove_whole_feed_setting(bossId, memberId);
     };
 

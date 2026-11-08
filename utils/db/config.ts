@@ -9,6 +9,7 @@ export const TABLES = [
     "rpg_auto_eat",
     "rpg_partner",
     "rpg_feed_settings",
+    "rpg_intimacy",
 ] as const;
 
 export const TABLES_METADATA: Record<typeof TABLES[number], { CREATE?: string; }> = {
@@ -171,11 +172,11 @@ export const TABLES_METADATA: Record<typeof TABLES[number], { CREATE?: string; }
     "rpg_partner": {
         "CREATE": `
             CREATE TABLE rpg_partner (
-                boss_id     BIGINT      NOT NULL,
-                member_id   BIGINT      NOT NULL,
-                created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-                updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-                last_fed_at TIMESTAMPTZ NULL,
+                boss_id      BIGINT      NOT NULL,
+                member_id    BIGINT      NOT NULL,
+                last_fed_at  TIMESTAMPTZ NULL,
+                created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
 
                 CONSTRAINT rpg_partner_pkey
                     PRIMARY KEY (member_id),
@@ -204,14 +205,45 @@ export const TABLES_METADATA: Record<typeof TABLES[number], { CREATE?: string; }
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 
                 CONSTRAINT rpg_feed_settings_pkey PRIMARY KEY (user_id, setting_type, target_id),
+
                 CONSTRAINT rpg_feed_settings_user_id_fkey FOREIGN KEY (user_id)
                     REFERENCES rpg_users (user_id) ON DELETE CASCADE,
+
                 CONSTRAINT rpg_feed_settings_target_id_fkey FOREIGN KEY (target_id)
                     REFERENCES rpg_users (user_id) ON DELETE CASCADE,
+
                 CONSTRAINT chk_feed_setting_type CHECK (setting_type IN ('can_feed', 'want_feed_by'))
             );
 
             CREATE INDEX rpg_feed_settings_target_idx ON rpg_feed_settings (target_id);
-    `,
+        `,
+    },
+    "rpg_intimacy": {
+        "CREATE": `
+            CREATE TABLE rpg_intimacy (
+                user_id_low  BIGINT  NOT NULL,
+                user_id_high BIGINT  NOT NULL,
+                intimacy_lvl SMALLINT NOT NULL DEFAULT 0,
+                intimacy_xp  INTEGER  NOT NULL DEFAULT 0,
+                updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+
+                CONSTRAINT rpg_intimacy_pkey
+                    PRIMARY KEY (user_id_low, user_id_high),
+
+                CONSTRAINT rpg_intimacy_ordered
+                    CHECK (user_id_low < user_id_high),
+
+                CONSTRAINT rpg_intimacy_no_negative
+                    CHECK (intimacy_lvl >= 0 AND intimacy_xp >= 0),
+
+                CONSTRAINT rpg_intimacy_low_fkey FOREIGN KEY (user_id_low)
+                    REFERENCES rpg_users(user_id) ON DELETE CASCADE,
+
+                CONSTRAINT rpg_intimacy_high_fkey FOREIGN KEY (user_id_high)
+                    REFERENCES rpg_users(user_id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX rpg_intimacy_high_idx ON rpg_intimacy (user_id_high);
+        `,
     },
 };

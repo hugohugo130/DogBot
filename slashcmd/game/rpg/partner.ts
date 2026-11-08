@@ -14,6 +14,8 @@ import type {
     Slash,
 } from "../../../utils/types.d.ts";
 import {
+    get_intimacies_with,
+    get_intimacy,
     load_partner,
     load_user_privacy,
 } from "../../../utils/db/rpg.ts";
@@ -21,11 +23,12 @@ import {
     firstPrefix,
     get_emoji,
     get_emojis,
+    get_intimacy_str,
     RPGPrivacy,
 } from "../../../utils/rpg.ts";
 import {
     embed_error_color,
-    embed_marry_color
+    embed_marry_color,
 } from "../../../utils/config.ts";
 import {
     RPGPartner,
@@ -95,11 +98,21 @@ export async function getPartnerList(
     const safePage = Math.min(Math.max(0, page), max_pages - 1);
     const offset = safePage * partnerListAmountPerPage;
 
-    const membersStr = members
-        .slice(offset, offset + partnerListAmountPerPage)
+    const pageMembers = members.slice(offset, offset + partnerListAmountPerPage);
+    const intimacies = await get_intimacies_with(target_user.id, pageMembers);
+    const membersStr = pageMembers
         .map((id, i) => {
             const n = offset + i + 1;
-            return `\`${n}.\` <@${id}> 上次餵食：無`;
+            const info = partner.getMemberInfo(id);
+
+            const lastFed = info?.lastFedAt
+                ? `<t:${Math.floor(info.lastFedAt.getTime() / 1000)}:R>`
+                : "無";
+
+            const intimacy = intimacies.get(id)!;
+            const intimacyStr = get_intimacy_str(intimacy);
+
+            return `\`${n}.\` <@${id}> 上次餵食：${lastFed} ${intimacyStr}`;
         })
         .join("\n");
 
@@ -372,6 +385,7 @@ export const partnerSlash: Slash = {
                 const partner = await load_partner(target_user.id);
 
                 const bossId = partner.getBoss();
+
                 const embed = new EmbedBuilder()
                     .setEmbedFooter(interaction);
 
@@ -384,8 +398,16 @@ export const partnerSlash: Slash = {
                     return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
                 };
 
+                const bossInfo = partner.getMemberInfo(target_user.id);
+                const lastFedAt = bossInfo?.lastFedAt
+                    ? `<t:${Math.floor(bossInfo.lastFedAt.getTime() / 1000)}:R>`
+                    : "無";
+
+                const intimacy = await get_intimacy(bossId, target_user.id);
+                const intimacyStr = get_intimacy_str(intimacy);
+
                 embed.setTitle(`${emoji_dog} | ${target_user.username} 的夥伴`);
-                embed.setDescription(`另一位夥伴為 ${target_user.toString()} 上次餵食：無`);
+                embed.setDescription(`另一位夥伴為 <@${bossId}> 上次餵食：${lastFedAt} ${intimacyStr}`);
 
                 await interaction.reply({ embeds: [embed] });
                 break;

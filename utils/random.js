@@ -2,12 +2,20 @@ import crypto from 'crypto';
 
 /**
  * Return random integer in range [a, b], including both end points.
- * @param {number} min 
- * @param {number} max 
+ * @param {number} min
+ * @param {number} max
+ * @param {boolean} [secure]
  * @returns {number}
  */
-function randint(min, max) {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
+function randint(min, max, secure = true) {
+    if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max)) {
+        throw new TypeError('min/max must be safe integers');
+    };
+    if (min > max) [min, max] = [max, min];
+
+    return secure
+        ? crypto.randomInt(min, max + 1)
+        : Math.floor(Math.random() * (max - min + 1)) + min;
 };
 
 /**

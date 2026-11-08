@@ -299,6 +299,23 @@ const embed_guide_color = 0x6bce99;
 const container_default_color = Math.floor(Math.random() * 0xFFFFFF); // Random
 
 // RPG
+export const random_intimacy_range = [1, 3]; // 左右都含
+export const base_intimacy_xp = 7;
+export const intimacy_xp_boost_food = 2; // per hunger (10 + hunger * 2)
+export const intimacy_xp_boost_lvl = 2;  // per lvl    (+ 2 * (lvl - 1))
+export const get_upgrade_xp_amount = (lvl: number) => {
+    if (lvl < 0 || !Number.isSafeInteger(lvl))
+        throw new Error("lvl must be non-negative and a safe integer");
+
+    if (lvl <= 15) {
+        return 2 * lvl + 7;
+    } else if (lvl <= 30) {
+        return 5 * lvl - 38;
+    } else {
+        return 9 * lvl - 158;
+    };
+};
+
 const failed = [
     "",
     "boom",
@@ -478,7 +495,6 @@ const probabilities: {
 */
 
 // #endregion
-
 
 const jobs: Record<JobNames, { command: string[]; emoji: string; desc: string; name: string }> = {
     "fisher": { // fisher 漁夫
