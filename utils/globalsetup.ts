@@ -12,5 +12,7 @@ global.debug ??= debug;
 global.isBeta ??= isBeta;
 global.noCache ??= noCache;
 global.sendQueue ??= [];
+global.online ??= undefined;
+global.scheduleRunner ??= null;
 
 export { };

@@ -17,6 +17,7 @@ declare global {
     var isBeta: boolean | undefined;
     var noCache: boolean | undefined;
     var sendQueue: import("logform").TransformableInfo[] | undefined;
+    var online: boolean | undefined;
 };
 
 export { };
