@@ -1,6 +1,6 @@
 import {
     connectPool,
-} from "./db.js";
+} from "./db.ts";
 import {
     get_logger,
 } from "../logger.js";

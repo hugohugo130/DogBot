@@ -1,46 +1,38 @@
-import { Pool, Client as PGClient } from "pg";
-import { importModules } from "../customs/custom_import.js";
+import {
+    Pool,
+    Client as PGClient,
+    type ClientConfig,
+} from "pg";
 
-/**
- * @typedef {object} ClientInitOptions
- * @property {keyof typeof import("./config").TABLES_METADATA} table_name
- * @property {boolean} [cache=false]
- */
+import {
+    importModules,
+} from "../customs/custom_import.js";
+
+type TableName = keyof typeof import("./config").TABLES_METADATA;
 
 export class PoolClient extends PGClient {
-    #began;
+    #began: boolean;
+    table_name: string | null;
 
-    /**
-     * @param {string | import("pg").ClientConfig} [config]
-     */
-    constructor(config) {
+    constructor(config?: string | ClientConfig) {
         super(config);
 
-        /** @type {string | null} */
         this.table_name = null;
 
-        /** @type {boolean} */
         this.#began = false;
     };
 
-    /**
-     * @returns {asserts this is { table_name: string }}
-     */
-    #check_table_name() {
+    #check_table_name(): asserts this is { table_name: string } {
         if (!this.table_name) {
             throw new Error("Table name has not been set");
         };
     };
 
-    /**
-     * @param {keyof typeof import("./config").TABLES_METADATA} table_name
-     * @param {boolean} [cache]
-     * @returns {Promise<void>}
-     */
-    async init(table_name, cache = false) {
-        const { TABLES_METADATA } =
-            /** @type {import('./config')} */
-            (await importModules("./config.ts", cache));
+    async init(
+        table_name: TableName,
+        cache: boolean = false,
+    ): Promise<void> {
+        const { TABLES_METADATA } = (await importModules("./config.ts", cache)) as typeof import("./config");
 
         if (!(table_name in TABLES_METADATA)) {
             throw new Error("Table name must in the TABLES_METADATA");
@@ -53,7 +45,7 @@ export class PoolClient extends PGClient {
      * @param {boolean} [force]
      * @returns {Promise<void>}
      */
-    async begin(force = false) {
+    async begin(force: boolean = false): Promise<void> {
         if (!force && this.#began) return;
 
         await this.query("BEGIN");
@@ -71,17 +63,16 @@ export class PoolClient extends PGClient {
     };
 
     /**
-     * @param {string | null} [table_name] - The table name to check, defaults to the name while initalizing
-     * @returns {Promise<boolean>} Whether the table exists
+     * @param given_table_name - The table name to check, defaults to the name while initalizing
+     * @returns Whether the table exists
      */
-    async is_table_exists(table_name = null) {
+    async is_table_exists(given_table_name: string | null = null): Promise<boolean> {
+        let table_name: string | null = given_table_name;
         if (!table_name) {
             this.#check_table_name();
             table_name = this.table_name;
         } else {
-            const { TABLES_METADATA } =
-                /** @type {import('./config')} */
-                (await importModules("./config.ts", true));
+            const { TABLES_METADATA } = (await importModules("./config.ts", true)) as typeof import("./config");
 
             if (!(table_name in TABLES_METADATA)) {
                 throw new Error("Table name must in the TABLES_METADATA");
@@ -108,7 +99,7 @@ export class PoolClient extends PGClient {
      * @param {string[] | string} columns
      * @returns {Promise<unknown[]>}
      */
-    async get(columns = "*") {
+    async get(columns: string[] | string = "*"): Promise<unknown[]> {
         this.#check_table_name();
 
         if (!Array.isArray(columns)) {
@@ -122,12 +113,7 @@ export class PoolClient extends PGClient {
         return result.rows;
     };
 
-    /**
-     * @template T
-     * @param {() => PromiseLike<T>} fn
-     * @returns {Promise<T>}
-     */
-    async withTransaction(fn) {
+    async withTransaction<T>(fn: () => PromiseLike<T>): Promise<T> {
         try {
             await this.begin()
             const result = await fn();
@@ -141,35 +127,40 @@ export class PoolClient extends PGClient {
         };
     };
 
-    /**
-     * @param {Error | boolean} [err]
-     */ // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    release(err) {
-        // 避免 Typescript 不知道 PoolClient 其實有 release() method
-        // Pool 會自動注入代碼
-        // node_modules/pg-pool/index.js Line 342
-        // client.release = this._releaseOnce(client, idleListener)
-        throw new Error("pg too lazy, doesn't inject it? WHY! TELL ME WHY!");
-    };
+    // 避免 Typescript 不知道 PoolClient 其實有 release() method
+    // Pool 會自動注入代碼
+    // node_modules/pg-pool/index.js Line 342
+    // client.release = this._releaseOnce(client, idleListener)
+    declare release: (err?: Error | boolean) => void;
 };
 
+const connectionString = process.env.DATABASE_URL;
+
 const _pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString,
     Client: PoolClient,
 }); // .env需填寫 DATABASE_URL
 
-/**
- * @param {Pool} [pool]
- * @returns {Promise<PoolClient>}
- */
-export async function connectPool(pool = _pool) {
+export async function connectPool(
+    pool: Pool = _pool,
+): Promise<PoolClient> {
     // @ts-expect-error - Pool 已經設定 Client 為 PoolClient
     return await pool.connect();
 };
 
-/**
- * @returns {Pool}
- */
-export function getPool() {
+export function getConnectionStringDomainPort(): {
+    host: string;
+    port: number;
+} {
+    if (!connectionString) throw new Error("no connection string");
+    const url = new URL(connectionString);
+
+    return {
+        host: url.hostname,
+        port: parseInt(url.port) || 5432,
+    };
+};
+
+export function getPool(): Pool {
     return _pool;
 };

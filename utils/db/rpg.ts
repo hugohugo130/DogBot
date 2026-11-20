@@ -4,7 +4,7 @@ import {
 import {
     connectPool,
     getPool,
-} from "./db.js";
+} from "./db.ts";
 import {
     RPGData,
     RPGInventory,

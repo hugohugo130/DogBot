@@ -25,7 +25,7 @@ import {
 } from "../config.ts";
 import {
     getPool,
-} from "./db.js";
+} from "./db.ts";
 import type {
     JobNames,
     FightJobNames,
