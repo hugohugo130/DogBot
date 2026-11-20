@@ -271,25 +271,27 @@ async function writeJson(path, data, replacer) {
  * @returns {Promise<[string[], string[], string[]]>}
  */
 async function readSchedule() {
+    const exts = [".js", ".ts"];
+
     const everysec = await exists(scheduleEverysec) ? (await readdir(scheduleEverysec, {
         recursive: true,
         encoding: "utf-8",
     }))
-        .filter(file => file.endsWith(".js"))
+        .filter(file => exts.some(ext => file.endsWith(ext)))
         .map(file => `${scheduleEverysec}/${file}`) : [];
 
     const everymin = await exists(scheduleEverymin) ? (await readdir(scheduleEverymin, {
         recursive: true,
         encoding: "utf-8",
     }))
-        .filter(file => file.endsWith(".js"))
+        .filter(file => exts.some(ext => file.endsWith(ext)))
         .map(file => `${scheduleEverymin}/${file}`) : [];
 
     const every5min = await exists(scheduleEvery5min) ? (await readdir(scheduleEvery5min, {
         recursive: true,
         encoding: "utf-8",
     }))
-        .filter(file => file.endsWith(".js"))
+        .filter(file => exts.some(ext => file.endsWith(ext)))
         .map(file => `${scheduleEvery5min}/${file}`) : [];
 
     return [

@@ -121,7 +121,7 @@ async function wait_for_lock(basename, timeout = 5000, check_per = 100) {
  * @returns {Promise<void>}
  */
 async function scheduleFunc(client, file, per) {
-    const basename = path.basename(file, ".js");
+    const basename = path.basename(file, path.extname(file));
 
     // 等待鎖釋放
     const lockAcquired = await wait_for_lock(basename, 20000);

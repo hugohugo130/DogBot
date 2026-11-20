@@ -1,6 +1,7 @@
 import {
     SlashCommandBuilder,
     MessageFlags,
+    VoiceChannel,
 } from "discord.js";
 import {
     getVoiceConnection,
@@ -63,7 +64,7 @@ export const disconnectSlash = {
             if (!queue.voiceChannel) {
                 const vchannel = await get_channel(vconnection.joinConfig.channelId, interaction.guild);
 
-                if (vchannel?.isVoiceBased()) queue.setVoiceChannel(vchannel);
+                if (vchannel instanceof VoiceChannel) queue.setVoiceChannel(vchannel);
             };
         };
 

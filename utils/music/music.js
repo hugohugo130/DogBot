@@ -10,6 +10,7 @@ import {
     AudioResource,
     PlayerSubscription,
     VoiceConnectionStatus,
+    entersState,
 } from "@discordjs/voice";
 import {
     fileTypeFromBuffer,
@@ -49,6 +50,7 @@ import {
     get_guild,
     get_channel,
     get_me,
+    VCJoinConfig,
 } from "../discord.js";
 import {
     formatMinutesSeconds,
@@ -66,6 +68,10 @@ import {
 import {
     isSafeURL,
 } from "../ssrf.ts";
+import {
+    isOnline,
+    waitForOnline,
+} from "../online.ts";
 import EmbedBuilder from "../customs/embedBuilder.js";
 import DogClient from "../customs/client.js";
 
@@ -364,7 +370,6 @@ class MusicTrack {
 
 class MusicQueue {
     /**
-     *
      * @param {string} guildID - 伺服器ID
      * @param {DogClient | null} [client] - Discord Client
      */
@@ -408,7 +413,7 @@ class MusicQueue {
         /** @type {import("discord.js").SendableChannels | null} */
         this.textChannel = null;
 
-        /** @type {VoiceChannel | import("discord.js").VoiceBasedChannel | null} */
+        /** @type {VoiceChannel | null} */
         this.voiceChannel = null;
 
         /** @type {VoiceConnection | null} */
@@ -551,11 +556,20 @@ class MusicQueue {
     };
 
     /**
-     *
      * @param {string} msg
-     * @returns {import("winston").Logger}
+     * @returns {import("winston").Logger | boolean}
      */
-    debug = (msg) => logger.debug(`[${this.guildID}] ${msg}`);
+    debug = (msg) => DEBUG && logger.debug(`[${this.guildID}] ${msg}`);
+
+    async #fetchGuild() {
+        if (!this.guild) {
+            const guild = await this.client?.guilds.fetch(this.guildID);
+            if (!guild) throw new Error("Can't find guild?!");
+            this.guild = guild;
+        };
+
+        return this.guild;
+    };
 
     /**
      * @param {VoiceConnection | null | undefined} conn
@@ -564,6 +578,7 @@ class MusicQueue {
     #safeDestroyConnection(conn) {
         if (!conn || conn.state.status === VoiceConnectionStatus.Destroyed) return;
         conn.destroy();
+        conn.removeAllListeners();
     };
 
     /**
@@ -896,11 +911,48 @@ class MusicQueue {
                 logger.debug(`[${connection.joinConfig.guildId}] Connection stage change: ${o.status} -> ${n.status}`);
             });
         };
+
+        this.connection.on(VoiceConnectionStatus.Disconnected, async () => {
+            const conn = this.connection;
+            const vchannel = this.voiceChannel;
+            const guild = this.guild ?? await this.#fetchGuild();
+
+            if (
+                !vchannel
+                || !conn
+                || conn.state.status === VoiceConnectionStatus.Destroyed
+            ) return;
+
+            try {
+                // 網絡波動？10秒逾時
+                await Promise.race([
+                    entersState(conn, VoiceConnectionStatus.Signalling, 10_000),
+                    entersState(conn, VoiceConnectionStatus.Connecting, 10_000),
+                ]);
+            } catch {
+                if (await isOnline()) {
+                    // 網絡正常，所以是正常退出語音
+                    this.#safeDestroyConnection(conn);
+                    this.connection = null;
+                    return;
+                };
+
+                this.debug("偵測到網絡連線斷開，等待網絡恢復");
+                // 是真的網絡連線問題
+                // 等待上線
+                await waitForOnline();
+                this.debug("網絡連線已恢復，重新連線");
+
+                // 重新創建一個新的Connection
+                this.setConnection(joinVoiceChannel(VCJoinConfig(vchannel, guild)));
+                this.debug("重新連線成功");
+            };
+        });
     };
 
     /**
      * Set the voice channel of the queue.
-     * @param {VoiceChannel | import("discord.js").VoiceBasedChannel | null} voiceChannel
+     * @param {VoiceChannel | null} voiceChannel
      * @returns {void}
      */
     setVoiceChannel(voiceChannel) {

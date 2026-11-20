@@ -1,4 +1,7 @@
 import {
+    VoiceChannel,
+} from "discord.js";
+import {
     joinVoiceChannel,
     getVoiceConnection,
 } from "@discordjs/voice";
@@ -136,7 +139,7 @@ async function restoreAllMusicStates(client) {
         const queue = getQueue(guildId, true);
 
         if (textChannel?.isSendable()) queue.setTextChannel(textChannel);
-        if (!queue.voiceChannel) queue.setVoiceChannel(voiceChannel);
+        if (!queue.voiceChannel && voiceChannel instanceof VoiceChannel) queue.setVoiceChannel(voiceChannel);
 
         queue.setConnection(connection);
         queue.setLoopStatus(state.loopStatus);

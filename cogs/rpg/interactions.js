@@ -26,6 +26,7 @@ import {
     StringSelectMenuOptionBuilder,
     escapeMarkdown,
     AttachmentBuilder,
+    VoiceChannel,
 } from "discord.js";
 import util from "util";
 
@@ -2329,7 +2330,7 @@ export async function execute(client, interaction) {
 
                     if (!queue.voiceChannel && vconnection.joinConfig.channelId) {
                         const vchannel = await get_channel(vconnection.joinConfig.channelId, guild);
-                        if (vchannel?.isVoiceBased()) {
+                        if (vchannel instanceof VoiceChannel) {
                             queue.setVoiceChannel(vchannel);
                         };
                     };
