@@ -2827,6 +2827,9 @@ async function rpg_handler({ client, message, bypass_rpg_check = false, bypass_b
     content = content.replace(allowedPrefix, "").trim();
     let [command, ...args] = content.split(" ");
 
+    // 指令名稱必須只有英文字母
+    if (!/^[A-Za-z]+$/.test(command)) return null;
+
     args = args
         .map(arg => arg.trim())     // 移除所有元素的空白字元
         .filter(arg => arg !== ""); // 移除所有空白的元素 ""
