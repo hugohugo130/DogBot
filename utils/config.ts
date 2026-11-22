@@ -202,9 +202,7 @@ const priorityGuildIDs = ["1422545977226690683", "1218367644307034112"];
 // Folders & Files
 const cogsFolder = `${cwd()}/cogs`;
 const musicFileFolder = `${cwd()}/music`;
-const scheduleEverysec = `${cwd()}/schedule/everysec`;
-const scheduleEverymin = `${cwd()}/schedule/everymin`;
-const scheduleEvery5min = `${cwd()}/schedule/every5min`;
+const scheduleFolder = `${cwd()}/schedule`;
 const temp_folder = join(cwd(), "temp");
 
 const database_file = join(database_folder, "database.json");
@@ -607,9 +605,7 @@ export {
 
     cogsFolder,
     musicFileFolder,
-    scheduleEverysec,
-    scheduleEverymin,
-    scheduleEvery5min,
+    scheduleFolder,
 
     backend_channel_id,
     log_channel_id,

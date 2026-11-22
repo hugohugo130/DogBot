@@ -10,9 +10,6 @@ import {
     DEFAULT_VALUES,
     database_folder,
     probabilities,
-    scheduleEvery5min,
-    scheduleEverymin,
-    scheduleEverysec,
     database_file,
     rpg_shop_file,
     rpg_farm_file,
@@ -264,41 +261,6 @@ async function writeJson(path, data, replacer) {
     data = stringify(data, replacer);
 
     await writeFile(path, data, true);
-};
-
-/**
- * Read schedule files from the schedule directory.
- * @returns {Promise<[string[], string[], string[]]>}
- */
-async function readSchedule() {
-    const exts = [".js", ".ts"];
-
-    const everysec = await exists(scheduleEverysec) ? (await readdir(scheduleEverysec, {
-        recursive: true,
-        encoding: "utf-8",
-    }))
-        .filter(file => exts.some(ext => file.endsWith(ext)))
-        .map(file => `${scheduleEverysec}/${file}`) : [];
-
-    const everymin = await exists(scheduleEverymin) ? (await readdir(scheduleEverymin, {
-        recursive: true,
-        encoding: "utf-8",
-    }))
-        .filter(file => exts.some(ext => file.endsWith(ext)))
-        .map(file => `${scheduleEverymin}/${file}`) : [];
-
-    const every5min = await exists(scheduleEvery5min) ? (await readdir(scheduleEvery5min, {
-        recursive: true,
-        encoding: "utf-8",
-    }))
-        .filter(file => exts.some(ext => file.endsWith(ext)))
-        .map(file => `${scheduleEvery5min}/${file}`) : [];
-
-    return [
-        everysec,
-        everymin,
-        every5min,
-    ];
 };
 
 /**
@@ -847,7 +809,6 @@ export {
     readdir,
     mkdir,
     exists,
-    readSchedule,
     join,
     full_path,
     basename,

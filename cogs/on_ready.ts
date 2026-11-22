@@ -11,7 +11,7 @@ import {
 } from "../utils/logger.js";
 import {
     run_schedule,
-} from "../utils/run_schedule.js";
+} from "../utils/run_schedule.ts";
 import {
     safeshutdown,
 } from "../utils/safeshutdown.js";

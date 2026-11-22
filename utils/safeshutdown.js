@@ -13,6 +13,9 @@ import {
 import {
     BotName,
 } from "./config.ts";
+import {
+    getRunner,
+} from "./run_schedule.ts";
 import DogClient from "./customs/client.js";
 
 /**
@@ -21,6 +24,11 @@ import DogClient from "./customs/client.js";
  */
 async function safeshutdown(client) {
     try {
+        console.log("正在關機...");
+
+        await getRunner()?.stopAndWait();
+        console.log("排程已結束！");
+
         await saveDvoiceData(client.dvoice.entries().toArray());
         console.log("成功保存dvoice資料！");
 

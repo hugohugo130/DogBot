@@ -6,6 +6,9 @@ import Soundcloud from "soundcloud.ts";
 import {
     CacheManager,
 } from "./utils/cache.js";
+import {
+    ScheduleRunner,
+} from "./utils/run_schedule.js";
 import DogClient from "./utils/customs/client.js";
 
 declare global {
@@ -18,6 +21,7 @@ declare global {
     var noCache: boolean | undefined;
     var sendQueue: import("logform").TransformableInfo[] | undefined;
     var online: boolean | undefined;
+    var scheduleRunner: ScheduleRunner | null;
 };
 
 export { };

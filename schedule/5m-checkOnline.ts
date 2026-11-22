@@ -3,11 +3,13 @@ import {
 } from "../utils/logger.js";
 import {
     isOnline,
-} from "../../utils/online.ts";
+} from "../utils/online.ts";
 
 const logger = get_logger({ nodc: true });
 
 export default {
+    interval: "5m",
+    enabled: true,
     execute: async function () {
         const prev = global.online ?? true;
         global.online = await isOnline({
