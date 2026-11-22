@@ -1,5 +1,6 @@
 import {
     Events,
+    VoiceChannel,
 } from "discord.js";
 import {
     joinVoiceChannel,
@@ -12,13 +13,18 @@ import {
 import {
     getQueue,
 } from "../utils/music/music.js";
+import { VCJoinConfig } from "../utils/discord.js";
 
 const logger = get_logger();
 
-const channels = [
+const channels = !global.isBeta ? [
+    // release
     ["1422545977226690683", "1456132424042807427"], // 過夜
-    ["1479354643476779131", "1479354647259910148"], // 呆鵝の語音聊天室1
-    ["953638043846320158", "1365629151188484176"], // 瑪西亞の語音聊天頻道
+    ["1479354643476779131", "1479354647259910148"],
+    ["953638043846320158", "1365629151188484176"],
+] : [
+    // beta
+    ["1422545977226690683", "1456132424042807427"], // 過夜
 ];
 
 const name = Events.ClientReady;
@@ -34,17 +40,12 @@ const execute = async function (client) {
             if (!guild) continue;
 
             const voiceChannel = await guild.channels.fetch(channelID);
-            if (!voiceChannel?.isVoiceBased()) continue;
+            if (!(voiceChannel instanceof VoiceChannel)) continue;
 
             const queue = getQueue(guildID, true);
 
-            const connection = getVoiceConnection(guildID) ?? joinVoiceChannel({
-                channelId: voiceChannel.id,
-                guildId: guild.id,
-                selfDeaf: true,
-                selfMute: false,
-                adapterCreator: guild.voiceAdapterCreator,
-            });
+            const connection = getVoiceConnection(guildID)
+                ?? joinVoiceChannel(VCJoinConfig(voiceChannel, guild));
 
             queue.setVoiceChannel(voiceChannel);
             queue.setConnection(connection);
