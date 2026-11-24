@@ -459,10 +459,11 @@ export async function process_send_queue() {
             const channel_id = (typeof info.channel_id === "string" && info.channel_id) || CHANNEL_MAPPING[info.level];
             const timestamp = typeof info.timestamp === "string" ? Date.parse(info.timestamp) : 0;
 
-            const channel = await get_channel(channel_id);
-            if (!channel?.isSendable() || !message) {
-                continue;
-            };
+            let channel;
+            if (
+                !message
+                || !(channel = await get_channel(channel_id))?.isSendable()
+            ) continue;
 
             // 檢查 message 是否為 EmbedBuilder 實例
             if (
