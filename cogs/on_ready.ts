@@ -55,7 +55,7 @@ export async function execute(client: DogClient) {
     logger.info(`Bot ${client.name} started`);
     logger.info(`Yeee! There are ${client.guilds.cache.size} servers using ${client.name}!`);
 
-    for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
         process.on(signal, async () => {
             await handle_shutdown(signal, client);
         });
