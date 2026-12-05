@@ -8,7 +8,7 @@ import {
 } from "../utils/file.js";
 import {
     isUsableEmoji,
-} from "../utils/discord.js";
+} from "../utils/discord.ts";
 import {
     MAX_AUTO_REACT,
 } from "../utils/config.ts";

@@ -25,7 +25,7 @@ import {
 } from "../../../utils/config.ts";
 import {
     isUsableEmoji,
-} from "../../../utils/discord.js";
+} from "../../../utils/discord.ts";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
 
 export const autoReactSlash: Slash<["guild"]> = {

@@ -5,7 +5,7 @@ import {
     get_user,
     get_channels,
     get_guild,
-} from "./discord.js";
+} from "./discord.ts";
 import {
     get_logger,
 } from "./logger.js";

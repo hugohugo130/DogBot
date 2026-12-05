@@ -51,7 +51,7 @@ import {
     get_channel,
     get_me,
     VCJoinConfig,
-} from "../discord.js";
+} from "../discord.ts";
 import {
     formatMinutesSeconds,
 } from "../timestamp.js";

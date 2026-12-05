@@ -13,7 +13,7 @@ import {
 } from "../../utils/rpg.ts";
 import {
     VCJoinConfig,
-} from "../../utils/discord.js";
+} from "../../utils/discord.ts";
 import {
     getQueue,
     youHaveToJoinVC_Embed,

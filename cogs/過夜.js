@@ -13,7 +13,9 @@ import {
 import {
     getQueue,
 } from "../utils/music/music.js";
-import { VCJoinConfig } from "../utils/discord.js";
+import {
+    VCJoinConfig,
+} from "../utils/discord.ts";
 
 const logger = get_logger();
 

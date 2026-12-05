@@ -13,7 +13,7 @@ import {
 } from "../../utils/music/music.js";
 import {
     get_me,
-} from "../../utils/discord.js";
+} from "../../utils/discord.ts";
 import {
     embed_error_color,
     embed_default_color,

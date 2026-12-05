@@ -23,7 +23,7 @@ import {
 } from "./time.js";
 import {
     get_channel,
-} from "./discord.js";
+} from "./discord.ts";
 
 /** @import { loggerManagerId } from "./types" */
 

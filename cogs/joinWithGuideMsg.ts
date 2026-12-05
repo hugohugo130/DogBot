@@ -7,7 +7,7 @@ import {
 
 import {
     get_me,
-} from "../utils/discord.js";
+} from "../utils/discord.ts";
 import {
     MockMessage,
     rpg_commands,

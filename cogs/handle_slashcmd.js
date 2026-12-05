@@ -19,7 +19,7 @@ import {
 } from "../utils/rpg.ts";
 import {
     get_me,
-} from "../utils/discord.js";
+} from "../utils/discord.ts";
 import {
     get_lang_data,
     PermissionTranslationKeyMapping,

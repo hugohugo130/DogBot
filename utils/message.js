@@ -7,7 +7,7 @@ import {
 import {
     get_user,
     get_user_by_username,
-} from "./discord.js";
+} from "./discord.ts";
 
 /**
  * Check whether a string is digit

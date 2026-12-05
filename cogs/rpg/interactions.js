@@ -109,7 +109,8 @@ import {
     get_message_by_guild,
     get_message_by_channel,
     get_user,
-} from "../../utils/discord.js";
+    extendMsgCompInteraction,
+} from "../../utils/discord.ts";
 import {
     getRandomBooleanWithWeight,
 } from "../../utils/random.js";
@@ -835,7 +836,7 @@ export async function get_help_command(category, command_name, guildID = null, i
 };
 
 /**
- * @param {StringSelectMenuInteraction | ButtonInteraction} interaction
+ * @param {import("../../utils/discord.ts").ExtendedMsgCompInteraction} interaction
  * @param {"add" | "remove" | null} [mode]
  * @param {Locale} locale
  * @param {User} user
@@ -865,7 +866,7 @@ async function refreshAutoEatInteraction(interaction, locale, user, client, mode
 
         if (mode !== null) await interaction.editReply(replyOptions);
     } else {
-        await interaction.update(editOptions);
+        await interaction.safeUpdate(editOptions);
     };
 };
 
@@ -948,19 +949,20 @@ export const name = Events.InteractionCreate;
 /**
  *
  * @param {DogClient} client
- * @param {ButtonInteraction | StringSelectMenuInteraction} interaction
- * @returns {Promise<InteractionResponse | Message | [boolean, InteractionResponse] | void>}
+ * @param {ButtonInteraction | StringSelectMenuInteraction} int
+ * @returns {Promise<InteractionResponse | Message | void>}
  */
-export async function execute(client, interaction) {
+export async function execute(client, int) {
     try {
-        const { user, guild, channel, locale, message } = interaction;
+        const { user, guild, channel, locale, message } = int;
 
         if (client.get_user_locale(user.id) !== locale) {
             client.save_user_locale(user.id, locale);
         };
 
-        if (!interaction.isButton() && !interaction.isStringSelectMenu()) return;
+        if (!int.isButton() && !int.isStringSelectMenu()) return;
 
+        const interaction = extendMsgCompInteraction(int);
         const [interactionCategory, originalUserId, ...otherCustomIDs] = interaction.customId.split("|");
 
         // 驗證使用者身份
@@ -1311,7 +1313,7 @@ export async function execute(client, interaction) {
                     embed.setDescription(description);
                 };
 
-                await interaction.update({ embeds: [embed], components: [] });
+                await interaction.safeUpdate({ embeds: [embed], components: [] });
                 break;
             }
             case "buy":
@@ -1654,7 +1656,7 @@ export async function execute(client, interaction) {
                         .setTitle(`${emoji_cross} | 你的要結婚對象已經有其他人了!`)
                         .setEmbedFooter(interaction);
 
-                    return await interaction.update({
+                    return await interaction.safeUpdate({
                         embeds: [embed],
                         components: [],
                     });
@@ -1959,7 +1961,7 @@ export async function execute(client, interaction) {
                 await Promise.all([
                     o_rpg_data.resetThirdPartyInfo(),
                     t_rpg_data.resetThirdPartyInfo(),
-                    interaction.update({ embeds: [embed], components: [] }),
+                    interaction.safeUpdate({ embeds: [embed], components: [] }),
                 ]);
                 break;
             }
@@ -2010,14 +2012,14 @@ export async function execute(client, interaction) {
                 };
 
                 if (!original_reply.flags.has(MessageFlags.Ephemeral)) { // 在按按鈕的時候才出發「找小三」，所以不是Ephemeral
-                    await interaction.update({ components: [] }); // 把公開訊息的按鈕拔掉
+                    await interaction.safeUpdate({ components: [] }); // 把公開訊息的按鈕拔掉
                     await interaction.followUp({ // 另外發送一條Ephemeral的訊息
                         ...options,
                         flags: MessageFlags.Ephemeral,
                     });
                 } else {
                     // 如果是Ephemeral，那就直接更新
-                    await interaction.update(options);
+                    await interaction.safeUpdate(options);
                 };
 
                 break;
@@ -2039,7 +2041,7 @@ export async function execute(client, interaction) {
 
                 const rejected = await checkThirdPartyWanna(rpg_data, t_rpg_data, interaction, client);
                 if (rejected) {
-                    return await interaction.update({
+                    return await interaction.safeUpdate({
                         embeds: rejected.embeds,
                         components: [], // 原始訊息的 ephemeral 的按鈕拔掉
                     });
@@ -2082,7 +2084,7 @@ export async function execute(client, interaction) {
                                 .setStyle(ButtonStyle.Danger),
                         ));
 
-                const response = await interaction.update({ components: [] }); // 拔掉 A 的按鈕
+                const response = await interaction.safeUpdate({ components: [] }); // 拔掉 A 的按鈕
                 await response.delete();     // 刪除 Ephemeral 訊息
                 await interaction.followUp({ // 公開給 B
                     content: `<@${targetUserId}>`,
@@ -2111,7 +2113,7 @@ export async function execute(client, interaction) {
 
                 const rejected = await checkThirdPartyWanna(rpg_data, t_rpg_data, interaction, client);
                 if (rejected) {
-                    return await interaction.update({
+                    return await interaction.safeUpdate({
                         embeds: rejected.embeds,
                         components: [],
                     });
@@ -2161,7 +2163,7 @@ export async function execute(client, interaction) {
                     t_rpg_data.setThirdPartyInfo(t_newInfo), // B 也出軌
                 ]);
 
-                await interaction.update({ embeds: [embed], components: [] });
+                await interaction.safeUpdate({ embeds: [embed], components: [] });
                 break;
             }
             case "job_menu": {
@@ -2181,7 +2183,7 @@ export async function execute(client, interaction) {
                     },
                 );
 
-                await interaction.update({
+                await interaction.safeUpdate({
                     ...res,
                     content: null,
                 });
@@ -2207,7 +2209,7 @@ export async function execute(client, interaction) {
 
                     const rows = await choose_job_row(user.id);
 
-                    return await interaction.update({ embeds: [embed], components: rows });
+                    return await interaction.safeUpdate({ embeds: [embed], components: rows });
                 };
             }
             case "job_choose": {
@@ -2245,7 +2247,7 @@ export async function execute(client, interaction) {
                     (new ActionRowBuilder()
                         .addComponents(confirm_button));
 
-                return await interaction.update({ embeds: [embed], components: [row] });
+                return await interaction.safeUpdate({ embeds: [embed], components: [row] });
             }
             case "job_confirm": {
                 const [_, __, _job_id] = interaction.customId.split("|");
@@ -2274,7 +2276,7 @@ export async function execute(client, interaction) {
                     .setEmbedFooter(interaction);
 
                 await Promise.all([
-                    interaction.update({ embeds: [embed], components: [] }),
+                    interaction.safeUpdate({ embeds: [embed], components: [] }),
                     rpg_data.set_job(job_id),
                 ]);
 
@@ -2381,7 +2383,7 @@ export async function execute(client, interaction) {
                     case "/info bot": {
                         const embed = await getBotInfoEmbed(locale, client);
 
-                        await interaction.update({ embeds: [embed] });
+                        await interaction.safeUpdate({ embeds: [embed] });
                         break;
                     }
 
@@ -2402,7 +2404,7 @@ export async function execute(client, interaction) {
 
                         const container = getMsgInfoContainer(message, locale);
 
-                        await interaction.update({
+                        await interaction.safeUpdate({
                             content: null,
                             components: [container],
                             flags: MessageFlags.IsComponentsV2,
@@ -2420,7 +2422,7 @@ export async function execute(client, interaction) {
 
                         const [embed, row] = await getChannelInfoEmbedRows(channel, locale);
 
-                        await interaction.update({
+                        await interaction.safeUpdate({
                             embeds: [embed],
                             components: [row],
                         });
@@ -2431,7 +2433,7 @@ export async function execute(client, interaction) {
                     case "/farm info": {
                         const [embed, row] = await get_farm_info_embed(user, interaction, client);
 
-                        await interaction.update({ embeds: [embed], components: [row] });
+                        await interaction.safeUpdate({ embeds: [embed], components: [row] });
                         break;
                     }
 
@@ -2441,7 +2443,7 @@ export async function execute(client, interaction) {
 
                         const notPlayingEmbed = await noMusicIsPlayingEmbed(queue, interaction, client);
                         if (notPlayingEmbed) {
-                            return await interaction.update({ content: "", embeds: [notPlayingEmbed] });
+                            return await interaction.safeUpdate({ content: "", embeds: [notPlayingEmbed] });
                         };
 
                         const [emoji_music, [embed, rows]] = await Promise.all([
@@ -2449,7 +2451,7 @@ export async function execute(client, interaction) {
                             getNowPlayingEmbed(queue, null, interaction, client),
                         ]);
 
-                        await interaction.update({ content: `${emoji_music} | 正在播放`, embeds: [embed], components: rows });
+                        await interaction.safeUpdate({ content: `${emoji_music} | 正在播放`, embeds: [embed], components: rows });
                         break;
                     }
 
@@ -2486,7 +2488,7 @@ export async function execute(client, interaction) {
 
                 const notPlayingEmbed = await noMusicIsPlayingEmbed(queue, interaction, client);
                 if (notPlayingEmbed && !["loop", "trending", "disconnect", "playbatch_continue", "playbatch_cancel"].includes(feature)) {
-                    return await interaction.update({ content: "", embeds: [notPlayingEmbed] });
+                    return await interaction.safeUpdate({ content: "", embeds: [notPlayingEmbed] });
                 };
 
                 switch (feature) {
@@ -2497,7 +2499,7 @@ export async function execute(client, interaction) {
                             // 繼續播放
                             await Promise.all([
                                 queue.unpause(),
-                                interaction.update({ content: `${emoji_play} | \`${user.username}\` 繼續播放音樂`, embeds: [] }),
+                                interaction.safeUpdate({ content: `${emoji_play} | \`${user.username}\` 繼續播放音樂`, embeds: [] }),
                             ]);
                         } else {
                             const emoji_pause = await get_emoji("pause", client);
@@ -2505,7 +2507,7 @@ export async function execute(client, interaction) {
                             // 暫停播放
                             await Promise.all([
                                 queue.pause(),
-                                interaction.update({ content: `${emoji_pause} | \`${user.username}\` 暫停了音樂`, embeds: [] }),
+                                interaction.safeUpdate({ content: `${emoji_pause} | \`${user.username}\` 暫停了音樂`, embeds: [] }),
                             ]);
                         };
 
@@ -2520,7 +2522,7 @@ export async function execute(client, interaction) {
 
                         await Promise.all([
                             queue.nextTrack(),
-                            interaction.update({ content: `${emoji_skip} | \`${user.username}\` 跳過了 \`${escapeMarkdown(currentTrack.title)}\``, embeds: [] }),
+                            interaction.safeUpdate({ content: `${emoji_skip} | \`${user.username}\` 跳過了 \`${escapeMarkdown(currentTrack.title)}\``, embeds: [] }),
                         ]);
 
                         break;
@@ -2531,7 +2533,7 @@ export async function execute(client, interaction) {
 
                         await Promise.all([
                             queue.shuffle(),
-                            interaction.update({ content: `${emoji_shuffle} | \`${user.username}\` 隨機排序了音樂佇列`, embeds: [] }),
+                            interaction.safeUpdate({ content: `${emoji_shuffle} | \`${user.username}\` 隨機排序了音樂佇列`, embeds: [] }),
                         ]);
 
                         break;
@@ -2553,7 +2555,7 @@ export async function execute(client, interaction) {
 
                         await Promise.all([
                             queue.setLoopStatus(nextLoopStatus),
-                            interaction.update({ content: `${emoji_loop} | \`${user.username}\` 把重複的狀態更改為 \`${translate[nextLoopStatus]}\` `, embeds: [] }),
+                            interaction.safeUpdate({ content: `${emoji_loop} | \`${user.username}\` 把重複的狀態更改為 \`${translate[nextLoopStatus]}\` `, embeds: [] }),
                         ]);
 
                         break;
@@ -2566,7 +2568,7 @@ export async function execute(client, interaction) {
 
                                 await Promise.all([
                                     queue.setLoopStatus(loopStatus.AUTO),
-                                    interaction.update({ content: `${emoji_trending} | \`${user.username}\` 啟用了自動推薦功能，將會在歌曲結束後推薦下一首音樂` }),
+                                    interaction.safeUpdate({ content: `${emoji_trending} | \`${user.username}\` 啟用了自動推薦功能，將會在歌曲結束後推薦下一首音樂` }),
                                 ]);
 
                                 break;
@@ -2577,7 +2579,7 @@ export async function execute(client, interaction) {
 
                                 await Promise.all([
                                     queue.setLoopStatus(loopStatus.DISABLED),
-                                    interaction.update({ content: `${emoji_trending} | \`${user.username}\` 關閉了自動推薦功能` }),
+                                    interaction.safeUpdate({ content: `${emoji_trending} | \`${user.username}\` 關閉了自動推薦功能` }),
                                 ]);
 
                                 break;
@@ -2592,7 +2594,7 @@ export async function execute(client, interaction) {
 
                         await Promise.all([
                             queue.destroy(),
-                            interaction.update({ content: `${emoji_wumpusWave} | \`${user.username}\` 讓我離開語音頻道`, embeds: [] }),
+                            interaction.safeUpdate({ content: `${emoji_wumpusWave} | \`${user.username}\` 讓我離開語音頻道`, embeds: [] }),
                         ]);
 
                         break;
@@ -2603,7 +2605,7 @@ export async function execute(client, interaction) {
 
                         const [embed, rows] = await getQueueListEmbedRow(queue, parseInt(options) ?? 1, interaction, client);
 
-                        await interaction.update({ content: "", embeds: [embed], components: rows });
+                        await interaction.safeUpdate({ content: "", embeds: [embed], components: rows });
                         break;
                     }
 
@@ -2623,7 +2625,7 @@ export async function execute(client, interaction) {
 
                         const emoji_bin = await get_emoji("bin", client);
 
-                        await interaction.update({
+                        await interaction.safeUpdate({
                             content: `${emoji_bin} | ${user.username} 清空了佇列`,
                             embeds: [],
                         });
@@ -2666,7 +2668,7 @@ export async function execute(client, interaction) {
                             .setTitle(`${emoji_cross} | 操作取消`)
                             .setEmbedFooter(interaction);
 
-                        await interaction.update({ content: null, embeds: [embed], components: [] });
+                        await interaction.safeUpdate({ content: null, embeds: [embed], components: [] });
                         break;
                     }
                 };
@@ -2727,10 +2729,12 @@ export async function execute(client, interaction) {
                     const section = new SectionBuilder()
                         .addTextDisplayComponents(textDisplay)
 
-                    return await Promise.all([
+                    await Promise.all([
                         client.cook_sessions.delete(sessionId),
-                        interaction.update({ components: [section] }),
+                        interaction.safeUpdate({ components: [section] }),
                     ]);
+
+                    return;
                 };
 
                 session.cooked++;
@@ -2755,7 +2759,7 @@ export async function execute(client, interaction) {
                     container = await getCookingContainer(inputed_foods, item_needed, user.id, sessionId, session.cooked, client);
                 };
 
-                await interaction.update({
+                await interaction.safeUpdate({
                     content: null,
                     components: [container],
                 });
@@ -2886,7 +2890,7 @@ export async function execute(client, interaction) {
 
                 await Promise.all([
                     rpg_data.set_fightjob(jobId),
-                    interaction.update({ content: "", embeds: [embed], components: [] }),
+                    interaction.safeUpdate({ content: "", embeds: [embed], components: [] }),
                 ]);
                 break;
             }
@@ -2900,7 +2904,7 @@ export async function execute(client, interaction) {
                             interaction,
                             client,
                         });
-                        await interaction.update({ components });
+                        await interaction.safeUpdate({ components });
 
                         break;
                     }
@@ -2918,7 +2922,7 @@ export async function execute(client, interaction) {
                             client,
                         });
 
-                        await interaction.update({ components, flags: MessageFlags.IsComponentsV2 });
+                        await interaction.safeUpdate({ components, flags: MessageFlags.IsComponentsV2 });
                         break;
                     }
 
@@ -2934,7 +2938,7 @@ export async function execute(client, interaction) {
                         if (page_str === null) { // 從 auto eat 面板執行，沒有翻過頁
                             await interaction.reply({ ...options, flags: MessageFlags.Ephemeral });
                         } else {
-                            await interaction.update(options);
+                            await interaction.safeUpdate(options);
                         };
 
                         break;
@@ -2950,7 +2954,7 @@ export async function execute(client, interaction) {
                         if (page_str === null) { // 從 auto eat 面板執行，沒有翻過頁
                             await interaction.reply({ ...options, flags: MessageFlags.Ephemeral });
                         } else {
-                            await interaction.update(options);
+                            await interaction.safeUpdate(options);
                         };
 
                         break;
@@ -3048,7 +3052,7 @@ export async function execute(client, interaction) {
                         const options = { content: lang_select_food, components: [row, row2] };
 
                         if (offset) {
-                            await interaction.update(options);
+                            await interaction.safeUpdate(options);
                         } else {
                             await interaction.reply({ ...options, flags: MessageFlags.Ephemeral });
                         };
@@ -3095,7 +3099,7 @@ export async function execute(client, interaction) {
                         };
 
                         if (rows.length) {
-                            await interaction.update({ content: lang_choose_position, components: rows });
+                            await interaction.safeUpdate({ content: lang_choose_position, components: rows });
                         };
                         break;
                     }
@@ -3112,7 +3116,7 @@ export async function execute(client, interaction) {
 
                         const [_, msg] = await Promise.all([
                             refreshAutoEatInteraction(interaction, locale, user, client),
-                            interaction.update({ content: "✅", components: [], embeds: [] }),
+                            interaction.safeUpdate({ content: "✅", components: [], embeds: [] }),
                         ]);
                         await msg.delete();
                         break;
@@ -3144,7 +3148,7 @@ export async function execute(client, interaction) {
                         await set_feed_settings(user.id, "can_feed", validIds);
 
                         const update_options = await autoEat_selectCanFeed(user, originalMessageId, locale, client);
-                        await interaction.update(update_options);
+                        await interaction.safeUpdate(update_options);
 
                         // 更新原本的 Auto Eat 訊息
                         try {
@@ -3186,7 +3190,7 @@ export async function execute(client, interaction) {
                         await set_feed_settings(user.id, "want_feed_by", validIds);
 
                         const update_options = await autoEat_selectWantFeedBy(user, originalMessageId, locale, client);
-                        await interaction.update(update_options);
+                        await interaction.safeUpdate(update_options);
 
                         try {
                             const originalMessage = await interaction.channel?.messages.fetch(originalMessageId);
@@ -3253,7 +3257,7 @@ export async function execute(client, interaction) {
                                         .setDescription(`<@${ps}> 為他目前的夥伴`)
                                         .setEmbedFooter(interaction);
 
-                                    await interaction.update({ embeds: [embed] });
+                                    await interaction.safeUpdate({ embeds: [embed] });
 
                                     break;
                                 }
@@ -3267,7 +3271,7 @@ export async function execute(client, interaction) {
                             .setDescription(`你現在是 <@${originalUserId}> 的夥伴了`)
                             .setEmbedFooter(interaction);
 
-                        await interaction.update({
+                        await interaction.safeUpdate({
                             embeds: [embed],
                             components: [],
                         });
@@ -3282,7 +3286,7 @@ export async function execute(client, interaction) {
                         if (!targetUser || Number.isNaN(page)) return;
                         const { embed, row } = await getPartnerList(user, targetUser, guild, interaction, client, page);
 
-                        await interaction.update({ embeds: [embed], components: row ? [row] : [] });
+                        await interaction.safeUpdate({ embeds: [embed], components: row ? [row] : [] });
 
                         break;
                     }
@@ -3296,16 +3300,16 @@ export async function execute(client, interaction) {
 
         logger.error(errorStack);
 
-        const loophole_embeds = await get_loophole_embed(err instanceof Error ? err : errorStack, interaction, client);
+        const loophole_embeds = await get_loophole_embed(err instanceof Error ? err : errorStack, int, client);
 
-        if (!interaction.deferred || !interaction.replied) try {
-            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (!int.deferred || !int.replied) try {
+            await int.deferReply({ flags: MessageFlags.Ephemeral });
         } catch {
             // 忽略任何錯誤 :D
         };
 
         try {
-            await interaction.followUp({ embeds: loophole_embeds, flags: MessageFlags.Ephemeral });
+            await int.followUp({ embeds: loophole_embeds, flags: MessageFlags.Ephemeral });
         } catch {
             // 忽略任何錯誤 :D
         };

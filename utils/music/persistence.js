@@ -11,7 +11,7 @@ import {
 } from "../logger.js";
 import {
     get_channel,
-} from "../discord.js";
+} from "../discord.ts";
 import {
     readJson,
     writeJson,

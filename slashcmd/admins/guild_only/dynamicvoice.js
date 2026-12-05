@@ -10,7 +10,7 @@ import {
 } from "../../../utils/file.js";
 import {
     get_me,
-} from "../../../utils/discord.js";
+} from "../../../utils/discord.ts";
 import {
     get_emoji,
 } from "../../../utils/rpg.ts";

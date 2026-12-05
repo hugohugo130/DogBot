@@ -12,7 +12,7 @@ import {
 } from "../../utils/rpg.ts";
 import {
     get_channel,
-} from "../../utils/discord.js";
+} from "../../utils/discord.ts";
 import {
     getQueue,
     youHaveToJoinVC_Embed,

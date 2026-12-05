@@ -88,7 +88,7 @@ import {
 } from "./rpg/categorize.ts";
 import {
     get_user,
-} from "./discord.js";
+} from "./discord.ts";
 import {
     RPGData,
     RPGInventory,
