@@ -17,6 +17,9 @@ import {
 import {
     cogsFolder,
 } from "./config.ts";
+import {
+    get_message_jump_url,
+} from "./discord.ts";
 import DogClient from "./customs/client.js";
 
 const extensions: string[] = [".js", ".ts"];
@@ -53,7 +56,10 @@ async function load_cog(
             const errorStack = util.inspect(err, { depth: null });
             if (errorStack.includes("Unknown Interaction")) return;
 
-            logger.error(`執行 ${itemPath} 時發生錯誤: ${errorStack}`);
+            const jump_url = get_message_jump_url(args[0]);
+            const msg = `執行 ${itemPath} 時發生錯誤: ${errorStack}`;
+
+            logger.error(msg, jump_url ? { jump_url } : undefined);
         };
     };
 

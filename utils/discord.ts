@@ -236,6 +236,32 @@ export async function get_message_by_channel(
     return null;
 };
 
+/**
+ * 取得訊息跳轉 URL
+ * @param source - Message 或含有 message 的互動（例如按鈕互動）
+ * @returns 跳轉 URL；若無法取得則回傳 null
+ */
+export function get_message_jump_url(source: unknown): string | null {
+    if (!source || typeof source !== "object") return null;
+
+    const sourceObj = source as { message?: unknown };
+    // 互動物件帶有 message 屬性（按鈕/選單互動才會有實際訊息）；Message 本身沒有。
+    const target = (
+        "message" in sourceObj
+            ? sourceObj.message
+            : source
+    ) as { url?: unknown } | null;
+
+    if (
+        !target
+        || typeof target !== "object"
+        || typeof target.url !== "string"
+        || !target.url
+    ) return null;
+
+    return target.url;
+};
+
 export const VCJoinConfig = (
     voiceChannel: VoiceChannel,
     guild: Guild,

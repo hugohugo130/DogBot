@@ -42,6 +42,9 @@ import {
     get_logger,
 } from "../../utils/logger.js";
 import {
+    get_message_jump_url,
+} from "../../utils/discord.ts";
+import {
     load_shop_data,
     save_shop_data,
     load_bake_data,
@@ -953,17 +956,17 @@ export const name = Events.InteractionCreate;
  * @returns {Promise<InteractionResponse | Message | void>}
  */
 export async function execute(client, int) {
+    const { user, guild, channel, locale, message } = int;
+
+    if (client.get_user_locale(user.id) !== locale) {
+        client.save_user_locale(user.id, locale);
+    };
+
+    if (!int.isButton() && !int.isStringSelectMenu()) return;
+    const [interactionCategory, originalUserId, ...otherCustomIDs] = int.customId.split("|");
+
     try {
-        const { user, guild, channel, locale, message } = int;
-
-        if (client.get_user_locale(user.id) !== locale) {
-            client.save_user_locale(user.id, locale);
-        };
-
-        if (!int.isButton() && !int.isStringSelectMenu()) return;
-
         const interaction = extendMsgCompInteraction(int);
-        const [interactionCategory, originalUserId, ...otherCustomIDs] = interaction.customId.split("|");
 
         // 驗證使用者身份
         if (originalUserId !== "any" && user.id !== originalUserId) {
@@ -975,7 +978,11 @@ export async function execute(client, int) {
                 };
             } catch (error) {
                 const errorStack = util.inspect(error, { depth: null });
-                logger.error(`對${user.globalName || user.username}顯示拒絕嵌入時發生錯誤：\n${errorStack}`)
+
+                const jump_url = get_message_jump_url(int);
+                const msg = `對 ${user.globalName || user.username} 顯示拒絕嵌入時發生錯誤：\n${errorStack}`;
+
+                logger.error(msg, jump_url ? { jump_url } : undefined);
             };
             return;
         };
@@ -3298,7 +3305,10 @@ export async function execute(client, int) {
     } catch (err) {
         const errorStack = util.inspect(err, { depth: null });
 
-        logger.error(errorStack);
+        const jump_url = get_message_jump_url(int);
+        const msg = `處理訊息互動 ${interactionCategory} 時發生錯誤:\n${errorStack}`;
+
+        logger.error(msg, jump_url ? { jump_url } : undefined);
 
         const loophole_embeds = await get_loophole_embed(err instanceof Error ? err : errorStack, int, client);
 

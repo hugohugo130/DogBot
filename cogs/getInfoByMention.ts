@@ -10,6 +10,9 @@ import {
     get_logger,
 } from "../utils/logger.js";
 import {
+    get_message_jump_url,
+} from "../utils/discord.ts";
+import {
     get_loophole_embed,
 } from "../utils/rpg.ts";
 import {
@@ -63,7 +66,11 @@ export const execute = async function (
         const errorStack = util.inspect(err, { depth: null });
         if (errorStack.includes("Missing Access")) return;
 
-        logger.error(`處理tag訊息時發生錯誤: ${errorStack}`);
+        const jump_url = get_message_jump_url(message);
+        const msg = `處理tag訊息時發生錯誤: ${errorStack}`;
+
+        logger.error(msg, jump_url ? { jump_url } : undefined);
+
         await message.reply({ embeds: await get_loophole_embed(err instanceof Error ? err : errorStack, null, client) });
     };
 };

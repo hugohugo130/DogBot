@@ -19,6 +19,9 @@ import {
     get_logger,
 } from "../../utils/logger.js";
 import {
+    get_message_jump_url,
+} from "../../utils/discord.ts";
+import {
     randint,
 } from "../../utils/random.js";
 import {
@@ -3206,11 +3209,12 @@ export async function execute(client, message) {
         if (!(error instanceof Error)) return;
         const errorStack = inspect(error, { depth: null });
 
-        if (error instanceof Error && error.message === "指令執行超時") {
-            logger.error(`RPG 指令執行超時: userId=${userId}, command=${client.lock.rpg_handler[userId]}`);
-        } else {
-            logger.error(`處理rpg遊戲訊息時發生錯誤: ${errorStack}`);
-        };
+        const jump_url = get_message_jump_url(message);
+        const error_message = error instanceof Error && error.message === "指令執行超時"
+            ? `RPG 指令執行超時: userId=${userId}, command=${client.lock.rpg_handler[userId]}`
+            : `處理rpg遊戲訊息時發生錯誤: ${errorStack}`;
+
+        logger.error(error_message, jump_url ? { jump_url } : undefined);
 
         const loophole_embeds = await get_loophole_embed(error, null, client);
         await message.reply({ embeds: loophole_embeds });

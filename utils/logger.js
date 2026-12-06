@@ -204,15 +204,32 @@ const consoleFormat = winston.format.combine(
 );
 
 /**
+ * 建立跳轉訊息用的 embed
+ * @param {typeof import("./customs/embedBuilder.js").default} EmbedBuilder
+ * @param {import('discord.js').ColorResolvable} color
+ * @param {string} jump_url
+ * @param {number | null} [timestamp]
+ * @returns {import("./customs/embedBuilder.js").default}
+ */
+function build_jump_embed(EmbedBuilder, color, jump_url, timestamp = null) {
+    return new EmbedBuilder()
+        .setColor(color)
+        .setTitle("🔗 跳轉至訊息")
+        .setDescription(jump_url)
+        .setTimestamp(timestamp);
+};
+
+/**
  * @param {import("discord.js").SendableChannels} channel
  * @param {string} level
  * @param {import('discord.js').ColorResolvable} color
  * @param {string} logger_name
  * @param {string} message
  * @param {number | null} [timestamp]
+ * @param {string | null} [jump_url]
  * @returns {Promise<void>}
  */
-async function send_msg(channel, level, color, logger_name, message, timestamp = null) {
+async function send_msg(channel, level, color, logger_name, message, timestamp = null, jump_url = null) {
     const { default: EmbedBuilder } = await import(new URL("./customs/embedBuilder.js", import.meta.url).href);
 
     message = message.replaceAll("```", "'''");
@@ -228,6 +245,10 @@ async function send_msg(channel, level, color, logger_name, message, timestamp =
             .setTimestamp(timestamp);
 
         embeds.push(embed);
+    };
+
+    if (jump_url) {
+        embeds.push(build_jump_embed(EmbedBuilder, color, jump_url, timestamp));
     };
 
     await channel.send({
@@ -458,6 +479,7 @@ export async function process_send_queue() {
             const color = LEVEL_COLORS[info.level] || 0x000000;
             const channel_id = (typeof info.channel_id === "string" && info.channel_id) || CHANNEL_MAPPING[info.level];
             const timestamp = typeof info.timestamp === "string" ? Date.parse(info.timestamp) : 0;
+            const jump_url = typeof info.jump_url === "string" && info.jump_url ? info.jump_url : null;
 
             let channel;
             if (
@@ -480,13 +502,18 @@ export async function process_send_queue() {
                     embed.setTimestamp(timestamp);
                 };
 
+                const embeds = [embed];
+                if (jump_url) {
+                    embeds.push(build_jump_embed(EmbedBuilder, color, jump_url, timestamp));
+                };
+
                 await channel.send({
-                    embeds: [embed],
+                    embeds,
                     flags: MessageFlags.SuppressNotifications
                 });
             } else if (typeof message === "string") {
                 if (message.length > 6000) continue;
-                await send_msg(channel, level, color, logger_name, message, timestamp);
+                await send_msg(channel, level, color, logger_name, message, timestamp, jump_url);
             };
         } catch (error) {
             console.error("Failed to process queued message:", error);
