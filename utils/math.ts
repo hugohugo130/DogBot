@@ -1,4 +1,6 @@
-import { Parser } from "expr-eval";
+import {
+    Parser,
+} from "expr-eval";
 
 // 只允許四則、餘數、次方、括號；其餘全部關閉
 const parser = new Parser({

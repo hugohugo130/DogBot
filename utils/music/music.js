@@ -1,3 +1,5 @@
+import util from "util";
+import axios from "axios";
 import {
     createAudioResource,
     createAudioPlayer,
@@ -21,7 +23,7 @@ import {
 } from "node:stream";
 import {
     spawn,
-    exec as callbackExec
+    exec as callbackExec,
 } from "node:child_process";
 import {
     IncomingMessage,
@@ -32,8 +34,6 @@ import {
     Guild,
     BaseInteraction,
 } from "discord.js";
-import util from "util";
-import axios from "axios";
 
 import {
     musicSearchEngine,

@@ -1,3 +1,4 @@
+import util from "util";
 import {
     SlashCommandBuilder,
     MessageFlags,
@@ -8,7 +9,6 @@ import {
     Locale,
     escapeMarkdown,
 } from "discord.js";
-import util from "util";
 
 import {
     get_logger,
@@ -37,9 +37,11 @@ import {
     DOCS,
     STATUS_PAGE,
 } from "../../utils/config.ts";
+import {
+    get_lang_data,
+} from "../../utils/language.js";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 import DogClient from "../../utils/customs/client.js";
-import { get_lang_data } from "../../utils/language.js";
 
 /**
  * 生成 Discord 進度條

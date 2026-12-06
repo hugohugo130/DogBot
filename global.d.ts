@@ -1,7 +1,7 @@
+import Soundcloud from "soundcloud.ts";
 import {
     Interface,
 } from "readline/promises";
-import Soundcloud from "soundcloud.ts";
 
 import {
     CacheManager,

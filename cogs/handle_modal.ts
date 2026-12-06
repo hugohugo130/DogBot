@@ -38,8 +38,12 @@ import {
 import {
     embed_default_color,
 } from "../utils/config.ts";
+<<<<<<< HEAD
 import DogClient from "../utils/customs/client.js";
+=======
+>>>>>>> 3b24f0a (refactor: import formatting)
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
+import type DogClient from "../utils/customs/client.js";
 
 const logger = get_logger();
 

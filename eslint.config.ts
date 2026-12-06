@@ -6,8 +6,12 @@ import jsdoc from "eslint-plugin-jsdoc";
 import command from "eslint-plugin-command/config";
 import tseslint from "typescript-eslint";
 import tsParser from "@typescript-eslint/parser";
-import { defineConfig } from "eslint/config";
-import { includeIgnoreFile } from "@eslint/config-helpers";
+import {
+    defineConfig,
+} from "eslint/config";
+import {
+    includeIgnoreFile,
+} from "@eslint/config-helpers";
 
 const gitignorePath = path.join(process.cwd(), ".gitignore");
 
@@ -73,8 +77,10 @@ export default defineConfig([
             "jsdoc/require-param": "off",
             "jsdoc/require-returns": "off",
             "jsdoc/check-param-names": "off",
+            "jsdoc/require-param-type": "off",
             "jsdoc/require-param-description": "off",
             "jsdoc/require-returns-description": "off",
+            "jsdoc/require-returns-type": "off",
             "jsdoc/require-property-description": "off",
         }
     },

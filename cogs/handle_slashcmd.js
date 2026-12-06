@@ -24,9 +24,12 @@ import {
     get_lang_data,
     PermissionTranslationKeyMapping,
 } from "../utils/language.js";
+import {
+    adminIDs,
+    ownerID,
+} from "../utils/config.ts";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
 import DogClient from "../utils/customs/client.js";
-import { adminIDs, ownerID } from "../utils/config.ts";
 
 // function parseOptions(options) {
 //     if (!options || options.length === 0) return "";

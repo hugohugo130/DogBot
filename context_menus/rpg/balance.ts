@@ -6,6 +6,9 @@ import {
     MessageFlags,
 } from "discord.js";
 
+import type {
+    ContextMenu,
+} from "../../utils/types.d.ts";
 import {
     in_privacy,
     load_rpg_data,
@@ -22,9 +25,6 @@ import {
     MockMessage,
     rpg_handler,
 } from "../../cogs/rpg/msg_handler.js";
-import type {
-    ContextMenu,
-} from "../../utils/types.d.ts";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 
 export const BalanceMenu: ContextMenu = {

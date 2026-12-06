@@ -26,8 +26,10 @@ import {
 import {
     adminIDs,
 } from "../utils/config.ts";
+import {
+    item_exists,
+} from "./rpg/msg_handler.js";
 import DogClient from "../utils/customs/client.js";
-import { item_exists } from "./rpg/msg_handler.js";
 
 const logger = get_logger();
 

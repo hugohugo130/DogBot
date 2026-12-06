@@ -1,3 +1,6 @@
+import type {
+    ValueOf,
+} from "../types.d.ts";
 import {
     get_logger,
 } from "../logger.js";
@@ -34,9 +37,6 @@ import {
 import {
     randint,
 } from "../random.js";
-import type {
-    ValueOf,
-} from "../types.d.ts";
 
 // #region [rpg_users]
 

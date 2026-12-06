@@ -1,3 +1,4 @@
+import util from "util";
 import {
     getVoiceConnection,
     joinVoiceChannel,
@@ -28,7 +29,6 @@ import {
     AttachmentBuilder,
     VoiceChannel,
 } from "discord.js";
-import util from "util";
 
 import {
     MockMessage,
@@ -152,9 +152,12 @@ import {
     RPGData,
     RPGPartner,
 } from "../../utils/db/tables.ts";
+import {
+    getPlayBatchModal,
+    isValidMode,
+} from "../../slashcmd/music/playbatch.ts";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 import DogClient from "../../utils/customs/client.js";
-import { getPlayBatchModal, isValidMode } from "../../slashcmd/music/playbatch.ts";
 
 /** @import { HelpCommands, ValidGuideCategory } from "../../utils/types.d.ts" */
 

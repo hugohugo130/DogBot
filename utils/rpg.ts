@@ -17,6 +17,12 @@ import {
     type SendableChannels,
 } from "discord.js";
 
+import type {
+    JobNames,
+    RPGHandlerRespondArgs,
+    RPGHandlerReturn,
+    ValidGuideCategory,
+} from "./types.d.ts";
 import {
     loadData,
     get_probability_of_id,
@@ -63,12 +69,6 @@ import {
     load_user_privacy,
     type Intimacy,
 } from "./db/rpg.ts";
-import type {
-    JobNames,
-    RPGHandlerRespondArgs,
-    RPGHandlerReturn,
-    ValidGuideCategory,
-} from "./types.d.ts";
 import {
     item_exists,
     MockMessage,
@@ -93,8 +93,11 @@ import {
     RPGData,
     RPGInventory,
 } from "./db/tables.ts";
+import {
+    type DogClient,
+    type CookSession,
+} from "./customs/client.js";
 import EmbedBuilder from "./customs/embedBuilder.js";
-import DogClient, { type CookSession } from "./customs/client.js";
 
 const logger = get_logger();
 

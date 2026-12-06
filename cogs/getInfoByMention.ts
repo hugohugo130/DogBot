@@ -18,8 +18,8 @@ import {
 import {
     embed_default_color,
 } from "../utils/config.ts";
-import DogClient from "../utils/customs/client.js";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
+import type DogClient from "../utils/customs/client.js";
 
 type MessageOptions = MessageCreateOptions & MessageReplyOptions;
 

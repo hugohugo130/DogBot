@@ -1,4 +1,9 @@
 import {
+    parse,
+    deparse,
+} from "pgsql-parser";
+
+import {
     getPool,
     connectPool,
 } from "./db.ts";
@@ -8,10 +13,6 @@ import {
 import {
     importModules,
 } from "../customs/custom_import.js";
-import {
-    parse,
-    deparse,
-} from "pgsql-parser";
 
 /* ------------------------------------------------------------------ */
 /* 型別輔助                                                            */

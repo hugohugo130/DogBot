@@ -1,4 +1,4 @@
-import "./utils/globalsetup.ts";
+import util from "util";
 import {
     loadEnvFile,
 } from "node:process";
@@ -7,6 +7,7 @@ import {
     Routes,
 } from "discord.js";
 
+import "./utils/globalsetup.ts";
 import {
     BotID,
 } from "./utils/config.ts";
@@ -21,7 +22,6 @@ import {
     should_register_cmd,
     update_cmd_hash,
 } from "./utils/auto_register.js";
-import util from "util";
 
 const args = process.argv.slice(2);
 

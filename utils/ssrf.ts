@@ -1,6 +1,8 @@
 import dns from "node:dns/promises";
 import net from "node:net";
-import { URL } from "node:url";
+import {
+    URL,
+} from "node:url";
 
 /**
  * 判斷 IPv4 是否為私有/保留位址

@@ -23,8 +23,8 @@ import {
 import {
     wait_for_client,
 } from "../wait_for_client.js";
-import DogClient from "../customs/client.js";
 import EmbedBuilder from "../customs/embedBuilder.js";
+import type DogClient from "../customs/client.js";
 
 export interface CategoryDef<T = unknown> {
     /** 唯一鍵，用於參數指定 */

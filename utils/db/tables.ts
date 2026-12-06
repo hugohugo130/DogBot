@@ -5,6 +5,10 @@ import {
     Collection,
 } from "discord.js";
 
+import type {
+    JobNames,
+    FightJobNames,
+} from "../types.d.ts";
 import {
     add_transaction,
     remove_whole_feed_setting,
@@ -26,10 +30,6 @@ import {
 import {
     getPool,
 } from "./db.ts";
-import type {
-    JobNames,
-    FightJobNames,
-} from "../types.d.ts";
 import {
     Mutex,
 } from "./mutex.ts";

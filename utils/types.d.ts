@@ -26,8 +26,8 @@ import {
     failed,
     type ProbKey,
 } from "./config.ts";
-import DogClient from "./customs/client.js";
 import EmbedBuilder from "./customs/embedBuilder.js";
+import type DogClient from "./customs/client.js";
 
 // #region [Interactions]
 

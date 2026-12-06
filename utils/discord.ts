@@ -1,16 +1,15 @@
+import emojiRegex from "emoji-regex";
 import {
     Message,
     Guild,
     GuildMember,
     User,
     parseEmoji,
-
     VoiceChannel,
     MessageComponentInteraction,
     InteractionResponse,
     RESTJSONErrorCodes,
     DiscordAPIError,
-
     type Channel,
     type VoiceBasedChannel,
     type TextBasedChannel,
@@ -18,7 +17,6 @@ import {
     type InteractionUpdateOptions,
     MessageFlags,
 } from "discord.js";
-import emojiRegex from "emoji-regex";
 
 import {
     wait_for_client,

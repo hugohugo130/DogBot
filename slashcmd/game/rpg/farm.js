@@ -6,7 +6,7 @@ import {
     ButtonStyle,
     User,
     MessageFlags,
-    BaseInteraction
+    BaseInteraction,
 } from "discord.js";
 
 import {
@@ -40,9 +40,11 @@ import {
     probabilities,
     farm_slots,
 } from "../../../utils/config.ts";
+import {
+    item_exists,
+} from "../../../cogs/rpg/msg_handler.js";
 import DogClient from "../../../utils/customs/client.js";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
-import { item_exists } from "../../../cogs/rpg/msg_handler.js";
 
 /**
  * @typedef FarmData

@@ -1,28 +1,74 @@
+import {
+    inspect,
+} from "util";
+import {
+    loadEnvFile,
+} from "node:process";
+import {
+    Events,
+} from "discord.js";
+
 import "./utils/globalsetup.ts"; // setup global values
 import "./utils/check.env.js"; // check .env file
-import { inspect } from "util";
-import { loadEnvFile } from "node:process";
-
-import { Events } from "discord.js";
-import { get_logger } from "./utils/logger.js";
-import { load_cogs } from "./utils/load_cogs.ts";
-import { check_item_data } from "./utils/rpg.ts";
-import { registcmd } from "./register_commands.js";
-import { getCacheManager } from "./utils/cache.js";
-import { musicSearchEngine } from "./utils/config.ts";
-import { safeshutdown } from "./utils/safeshutdown.js";
-import { hot_reload_cogs } from "./utils/hot_reload.js";
-import { check_language_keys } from "./utils/language.js";
-import { create_tables } from "./utils/db/create_tables.js";
-import { update_tables } from "./utils/db/update_tables.ts";
-import { wait_for_client } from "./utils/wait_for_client.js";
-import { should_register_cmd } from "./utils/auto_register.js";
-import { update_items } from "./utils/db/update_items_table.js";
-import { check_help_rpg_info } from "./cogs/rpg/interactions.js";
-import { saveAllMusicStates } from "./utils/music/persistence.js";
-import { validateTableCreateSql } from "./utils/db/check_table_sql.ts";
-import { getQueues, IsFFprobeInstalled } from "./utils/music/music.js";
-import { checkDBFilesExists, checkDBFilesCorrupted } from "./utils/check_db_files.js";
+import {
+    get_logger,
+} from "./utils/logger.js";
+import {
+    load_cogs,
+} from "./utils/load_cogs.ts";
+import {
+    check_item_data,
+} from "./utils/rpg.ts";
+import {
+    registcmd,
+} from "./register_commands.js";
+import {
+    getCacheManager,
+} from "./utils/cache.js";
+import {
+    musicSearchEngine,
+} from "./utils/config.ts";
+import {
+    safeshutdown,
+} from "./utils/safeshutdown.js";
+import {
+    hot_reload_cogs,
+} from "./utils/hot_reload.js";
+import {
+    check_language_keys,
+} from "./utils/language.js";
+import {
+    create_tables,
+} from "./utils/db/create_tables.js";
+import {
+    update_tables,
+} from "./utils/db/update_tables.ts";
+import {
+    wait_for_client,
+} from "./utils/wait_for_client.js";
+import {
+    should_register_cmd,
+} from "./utils/auto_register.js";
+import {
+    update_items,
+} from "./utils/db/update_items_table.js";
+import {
+    check_help_rpg_info,
+} from "./cogs/rpg/interactions.js";
+import {
+    saveAllMusicStates,
+} from "./utils/music/persistence.js";
+import {
+    validateTableCreateSql,
+} from "./utils/db/check_table_sql.ts";
+import {
+    getQueues,
+    IsFFprobeInstalled,
+} from "./utils/music/music.js";
+import {
+    checkDBFilesExists,
+    checkDBFilesCorrupted,
+} from "./utils/check_db_files.js";
 import DogClient from "./utils/customs/client.js";
 import get_areadline from "./utils/readline.js";
 
