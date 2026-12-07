@@ -903,7 +903,9 @@ class MusicQueue {
      */
     setConnection(connection) {
         const oldConncetion = this.connection;
-        this.#safeDestroyConnection(oldConncetion);
+        if (oldConncetion !== connection) {
+            this.#safeDestroyConnection(oldConncetion);
+        };
 
         this.connection = connection;
         if (DEBUG) {
