@@ -220,8 +220,17 @@ const backend_channel_id = "1430868819206864978";
 const log_channel_id = "1430868778433904691";
 const warn_channel_id = "1430868778433904691";
 const error_channel_id = "1430868778433904691";
-const dc_send_ignore_keywords = ["GuildMembersTimeout", "Missing Access", "Missing Permissions", "Unknown interaction"];
-const console_ignore_keywords = ["GuildMembersTimeout"];
+const dc_send_ignore_keywords = [
+    "GuildMembersTimeout",
+    "Missing Access",
+    "Missing Permissions",
+    "Unknown interaction",
+    "Error: Unexpected server response: 521",
+    "Error: Unexpected server response: 522",
+];
+const console_ignore_keywords = [
+    "GuildMembersTimeout",
+];
 
 // Bot info
 const BotID = !isBeta
