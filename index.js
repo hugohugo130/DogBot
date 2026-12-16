@@ -106,8 +106,8 @@ process.on("uncaughtException", (error) => {
     if (errorStack.includes("Missing Access")) return;
     if (errorStack.includes("Missing Permissions")) return;
     if (errorStack.includes("Unknown interaction")) return;
-    if (/^Error: getaddrinfo ENOTFOUND c-[0-9a-z\\-]+\.discord\.media$/.test(errorStack)) {
-        return logger.warn("臭臭的Discord又開始斷線了");
+    if (/^Error: getaddrinfo ENOTFOUND c-[0-9a-z\\-]+\.discord\.media$/m.test(errorStack)) {
+        return;
     };
 
     logger.error(`未捕獲的異常:\n${errorStack}`);
