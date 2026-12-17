@@ -2139,6 +2139,10 @@ export const get_intimacy_str = (intimacy: Intimacy): string => {
     return `親密度: Lv.${lvl} (${xp}/${need} XP)`;
 };
 
+export const get_hunger_str = (hunger: RPGData["hunger"]) => {
+    return `對方飽食度: \`${hunger}\` / \`${max_hunger}\``;
+};
+
 export const valid_job_id = (job_id: string): job_id is import("./types").JobNames => job_id in jobs;
 
 export const valid_fightjob_id = (fightjob_id: string): fightjob_id is import("./types").FightJobNames => fightjob_id in fightjobs;

@@ -62,6 +62,7 @@ import {
     isRPGCooldownKey,
     try_get_fed_by_partner,
     get_intimacy_str,
+    get_hunger_str,
 } from "../../utils/rpg.ts";
 import {
     load_shop_data,
@@ -257,73 +258,45 @@ async function redirect({ client, message, command, mode = 0 }) {
 };
 
 /**
- * Get the embed for showing marry info of a user
- * @param {string} source_user_id
- * @param {import("../../utils/config").MarryInfo} marry_info
- * @param {BaseInteraction | null} [interaction]
- * @param {DogClient | null} [client]
- * @returns {Promise<EmbedBuilder>}
+ * Show marry info or betray info of a user
+ * @param {object} options
+ * @param {string} options.source_user_id
+ * @param {import("../../utils/config.ts").ThirdPartyInfo | import("../../utils/config.ts").MarryInfo} options.info
+ * @param {"marry" | "third_party"} options.mode
+ * @param {BaseInteraction | null} [options.interaction]
+ * @param {DogClient | null} [options.client]
  */
-async function show_marry_info(source_user_id, marry_info, interaction = null, client = global._client) {
-    const { status: married, with: marry_with, time } = marry_info;
-    if (!married || !time) throw new Error("not married and triggered show_marry_info");
+export async function show_relationship_info({ source_user_id, info, mode, interaction = null, client = global._client }) {
+    const { status, with: TP_with, time } = info;
+    if (!status || !time) throw new Error(`relationship does not exist`);
+
+    const relationship = mode === "marry"
+        ? "結婚"
+        : "小三"; // mode === "third_party"
 
     const [
         emoji_check,
         intimacy,
-    ] = await Promise.all([
-        get_emoji("check", client),
-        get_intimacy(source_user_id, marry_with),
-    ]);
-
-    const intimacyStr = get_intimacy_str(intimacy);
-    const marryTime = convertToSecondTimestamp(time);
-
-    const embed = new EmbedBuilder()
-        .setTitle(`${emoji_check} 結婚資訊`)
-        .setColor(embed_marry_color)
-        .setDescription(`
-你和 <@${marry_info.with}> ❤️
-
-結婚紀念日 - <t:${marryTime}:R>
-${intimacyStr}`
-        )
-        .setEmbedFooter(interaction);
-
-    return embed;
-};
-
-/**
- * Get the embed for showing third party info of a user
- * @param {string} source_user_id
- * @param {import("../../utils/config").ThirdPartyInfo} TP_info
- * @param {BaseInteraction | null} [interaction]
- * @param {DogClient | null} [client]
- * @returns {Promise<EmbedBuilder>}
- */
-async function show_TP_info(source_user_id, TP_info, interaction = null, client = global._client) {
-    const { status, with: TP_with, time } = TP_info;
-    if (!status || !time) throw new Error(`status is ${status} and triggered show_TP_info`);
-
-    const [
-        emoji_check,
-        intimacy,
+        TP_rpg_data,
     ] = await Promise.all([
         get_emoji("check", client),
         get_intimacy(source_user_id, TP_with),
+        load_rpg_data(TP_with),
     ]);
 
     const intimacyStr = get_intimacy_str(intimacy);
+    const hungerStr = get_hunger_str(TP_rpg_data.hunger);
     const marryTime = convertToSecondTimestamp(time);
 
     const embed = new EmbedBuilder()
-        .setTitle(`${emoji_check} 小三資訊`)
+        .setTitle(`${emoji_check} ${relationship}資訊`)
         .setColor(embed_marry_color)
         .setDescription(`
-你和 <@${TP_info.with}> ❤️
+你和 <@${info.with}> ❤️
 
-小三紀念日 - <t:${marryTime}:R>
-${intimacyStr}`
+${relationship}紀念日 - <t:${marryTime}:R>
+${intimacyStr}
+${hungerStr}`
         )
         .setEmbedFooter(interaction);
 
@@ -1948,7 +1921,13 @@ ${emoji_slash} 正在努力轉移部分功能的指令到斜線指令
         const target_user = target_users.first();
         if (!target_user) {
             const embed = married
-                ? await show_marry_info(message.author.id, marry_info, null, client)
+                ? await show_relationship_info({
+                    source_user_id: message.author.id,
+                    info: marry_info,
+                    mode: "marry",
+                    interaction: null,
+                    client,
+                })
                 : (new EmbedBuilder()
                     .setColor(embed_error_color)
                     .setTitle(`${emoji_cross} | 錯誤的使用者`)
@@ -2092,7 +2071,13 @@ ${emoji_slash} 正在努力轉移部分功能的指令到斜線指令
         const target_user = target_users.first();
         if (!target_user) {
             const embed = status
-                ? await show_TP_info(message.author.id, TP, null, client)
+                ? await show_relationship_info({
+                    source_user_id: message.author.id,
+                    info: TP,
+                    mode: "third_party",
+                    interaction: null,
+                    client,
+                })
                 : (new EmbedBuilder()
                     .setColor(embed_error_color)
                     .setTitle(`${emoji_cross} | 錯誤的使用者`)
