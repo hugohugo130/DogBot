@@ -93,7 +93,14 @@ export async function execute(client, interaction) {
                     )
                 )
                 .slice(0, 25)
-                .map(item => ({ name: get_name_of_id(item), value: item }));
+                .map(item => {
+                    const name = get_name_of_id(item);
+                    const remain_amount = /** @type {number} */ (inventory.get(item));
+                    return ({
+                        name: `${name} (持有數量: ${remain_amount})`,
+                        value: item,
+                    });
+                });
 
             await interaction.respond(choices);
 
