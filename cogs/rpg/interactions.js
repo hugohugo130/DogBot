@@ -967,7 +967,9 @@ export async function execute(client, int) {
 
     if (!int.isButton() && !int.isStringSelectMenu()) return;
     const [interactionCategory, originalUserId, ...otherCustomIDs] = int.customId.split("|");
+    const button_key = `${message.id}|${int.customId}`;
 
+    let locked = false;
     try {
         const interaction = extendMsgCompInteraction(int);
 
@@ -989,6 +991,26 @@ export async function execute(client, int) {
             };
             return;
         };
+
+        if (
+            client.lock.rpg_button.has(user.id)
+            || client.lock.rpg_button_id.has(button_key)
+        ) {
+            const emoji_cross = await get_emoji("crosS", client);
+            const lang_button_too_fast = get_lang_data(locale, "general", "button.too_fast");
+
+            const embed = new EmbedBuilder()
+                .setColor(embed_error_color)
+                .setTitle(`${emoji_cross} | ${lang_button_too_fast}`)
+                .setEmbedFooter(interaction);
+
+            await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+            return;
+        };
+
+        client.lock.rpg_button.add(user.id);
+        client.lock.rpg_button_id.add(button_key);
+        locked = true;
 
         setImmediate(() => {
             logger.info(`${user.username}${user.globalName ? `(${user.globalName})` : ""} 正在觸發互動(rpg_interactions): ${interaction.customId}，訊息ID: ${interaction.message?.id}`);
@@ -3325,6 +3347,11 @@ export async function execute(client, int) {
             await int.followUp({ embeds: loophole_embeds, flags: MessageFlags.Ephemeral });
         } catch {
             // 忽略任何錯誤 :D
+        };
+    } finally {
+        if (locked) {
+            client.lock.rpg_button.delete(user.id);
+            client.lock.rpg_button_id.delete(button_key);
         };
     };
 };

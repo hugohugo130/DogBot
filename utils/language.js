@@ -19,6 +19,7 @@ const language = {
         "general": {
             "none": "None",
             "refresh": "Refresh",
+            "button.too_fast": "You clicked this too fast!",
         },
         "embed": {
             "footer": "DogBot · Made by hugo",
@@ -237,6 +238,7 @@ Since <t:{1}:R>`,
         "general": {
             "none": "無",
             "refresh": "更新",
+            "button.too_fast": "你戳得太快了",
         },
         "embed": {
             "footer": "狗狗機器犬 ∙ 由哈狗製作",

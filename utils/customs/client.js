@@ -146,10 +146,12 @@ class DogClient extends Client {
         this.name = BotName; // will be set when the client is ready and BotName is not set
 
         /**
-         * @type {{ rpg_handler: { [k: string]: string} }}
+         * @type {{ rpg_handler: { [k: string]: string }, rpg_button: Set<string>, rpg_button_id: Set<string> }}
          */
         this.lock = {
             rpg_handler: {},
+            rpg_button: new Set(),
+            rpg_button_id: new Set(),
         };
 
         /** @type {Collection<keyof ClientEvents, Set<(...args: unknown[]) => unknown>>} */
