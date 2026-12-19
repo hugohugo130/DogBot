@@ -1062,6 +1062,7 @@ async function wrong_job_embed(
             const embed = new EmbedBuilder()
                 .setColor(embed_error_color)
                 .setTitle(`${emoji_cross} | 你的職業不是${shouldBeJobName}`)
+                .setDescription(rpg_data.job ? `目前職業: ${get_job_name(rpg_data.job)}` : null)
                 .setEmbedFooter(interaction);
 
             let row = null;
