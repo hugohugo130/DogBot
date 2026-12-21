@@ -1,6 +1,5 @@
 import {
     connectPool,
-    getPool,
 } from "./db.ts";
 import {
     get_logger,
@@ -11,10 +10,13 @@ import {
 
 /**
  * @param {boolean} [cache]
- * @returns {Promise<void>}
+ * @returns {Promise<Set<import("./config").SQLTable>>}
  */
 export async function create_tables(cache = true) {
     const logger = get_logger();
+    /** @type {Set<import("./config").SQLTable>} */
+    const created = new Set();
+
     const { TABLES_METADATA } =
         /** @type {import("./config")} */
         (await importModules("./config.ts", cache));
@@ -25,21 +27,31 @@ export async function create_tables(cache = true) {
 
     logger.info("正在檢查資料庫表是否存在");
 
-    const pool = getPool();
-    for (const [table_name, command] of commands) {
-        const client = await connectPool();
-        try {
-            await client.init(table_name);
+    const client = await connectPool();
+    try {
+        const table_names = commands.map(([table_name]) => table_name);
+        const { rows } = await client.query(
+            `
+            SELECT name, to_regclass(name) IS NOT NULL AS table_exists
+            FROM unnest($1::text[]) AS name
+            `,
+            [table_names],
+        );
+        const existsByTable = new Map(
+            rows.map((row) => [/** @type {string} */ (row.name), Boolean(row.table_exists)]),
+        );
 
-            const exists = await client.is_table_exists();
-            if (exists) continue;
+        for (const [table_name, command] of commands) {
+            if (existsByTable.get(table_name)) continue;
 
             logger.info(`創建資料庫表: ${table_name}`);
-            await pool.query(command);
-        } finally {
-            client.release();
+            await client.query(command);
+            created.add(table_name);
         };
+    } finally {
+        client.release();
     };
 
     logger.info("已檢查資料庫表是否存在");
+    return created;
 };

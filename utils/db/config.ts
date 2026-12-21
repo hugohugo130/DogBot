@@ -12,7 +12,7 @@ export const TABLES = [
     "rpg_intimacy",
 ] as const;
 
-export const TABLES_METADATA: Record<typeof TABLES[number], { CREATE?: string; }> = {
+export const TABLES_METADATA: Record<SQLTable, TableMeta> = {
     "items": {
         "CREATE":
             `
@@ -246,4 +246,9 @@ export const TABLES_METADATA: Record<typeof TABLES[number], { CREATE?: string; }
             CREATE INDEX rpg_intimacy_high_idx ON rpg_intimacy (user_id_high);
         `,
     },
+};
+
+export type SQLTable = typeof TABLES[number];
+export type TableMeta = {
+    CREATE?: string;
 };

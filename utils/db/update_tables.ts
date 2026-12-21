@@ -4,8 +4,8 @@ import {
 } from "pgsql-parser";
 
 import {
-    getPool,
     connectPool,
+    type PoolClient,
 } from "./db.ts";
 import {
     get_logger,
@@ -13,6 +13,10 @@ import {
 import {
     importModules,
 } from "../customs/custom_import.js";
+import {
+    type SQLTable,
+    type TableMeta,
+} from "./config.ts";
 
 /* ------------------------------------------------------------------ */
 /* 型別輔助                                                            */
@@ -54,6 +58,44 @@ function asNumber(value: unknown): number | undefined {
 function getRelationRelname(node: AstNode): string | undefined {
     const relation = asAstNode(node.relation);
     return relation ? asString(relation.relname) : undefined;
+};
+
+/* ------------------------------------------------------------------ */
+/* SQL 字串編碼與 multi-statement 結果處理                             */
+/* ------------------------------------------------------------------ */
+
+function quoteIdent(name: string): string {
+    return `"${name.replaceAll("\"", "\"\"")}"`;
+};
+
+function quoteLiteral(value: string): string {
+    return `'${value.replaceAll("'", "''")}'`;
+};
+
+function sqlTextArray(values: string[]): string {
+    return `ARRAY[${values.map(quoteLiteral).join(", ")}]::text[]`;
+};
+
+type StatementResult = {
+    command: string;
+    rows: AstNode[];
+};
+
+async function runQueryStatements(
+    client: PoolClient,
+    sql: string,
+): Promise<StatementResult[]> {
+    const raw: unknown = await client.query(sql);
+    const results: unknown[] = Array.isArray(raw) ? raw : [raw];
+
+    return results.map((value) => {
+        const result = asAstNode(value) ?? {};
+        const rows = Array.isArray(result.rows) ? result.rows.filter(isRecord) : [];
+        return {
+            command: asString(result.command) ?? "",
+            rows,
+        };
+    });
 };
 
 /* ------------------------------------------------------------------ */
@@ -241,126 +283,63 @@ async function renderConstraint(constraintEl: AstNode, version: number): Promise
  */
 const CHECK_SCHEMA = "__expected_check";
 
-type ExpectedConstraint = {
-    /** PG 正規化後的定義，用於跟正式表比對 */
-    def: string;
-    /** 可直接 `ALTER TABLE ... ADD <body>` 的 SQL（已含 CONSTRAINT 名稱） */
-    body: string;
+type ParsedTableInfo = {
+    version: number;
+    createBody: AstNode | undefined;
+    indexBodies: AstNode[];
 };
 
-async function buildCheckSchema(
-    client: import("pg").PoolClient,
-    tablesMeta: Record<string, { CREATE?: string; }>,
-): Promise<void> {
-    await client.query(`DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`);
-    await client.query(`CREATE SCHEMA ${CHECK_SCHEMA}`);
+type ParsedTableResult =
+    | { table_name: SQLTable; info: ParsedTableInfo }
+    | { table_name: SQLTable; error: string };
 
-    for (const [tableName, meta] of Object.entries(tablesMeta)) {
-        if (!meta.CREATE) continue;
-
-        const parsed = await parse(meta.CREATE);
-        if (!isRecord(parsed)) continue;
-        const version = asNumber(parsed.version) ?? 0;
-
-        let createBody: AstNode | undefined;
-        for (const raw of asAstArray(parsed.stmts)) {
-            const stmt = asAstNode(raw.stmt);
-            const candidate = asAstNode(stmt?.CreateStmt);
-            if (candidate && getRelationRelname(candidate) === tableName) {
-                createBody = candidate;
-            };
-        };
-
-        if (!createBody) continue;
-
-        const tableElts = asAstArray(createBody.tableElts);
-        const columnElts = tableElts.filter((e) => !!e.ColumnDef);
-
-        // 只挑 PK / UNIQUE：
-        //   - FK 需要被參照表上有 unique/PK 才能建立（這就是本次錯誤的來源）
-        //   - CHECK 不影響參照解析，不需要在這裡建立
-        //   - FK 留到 getExpectedConstraints 再補，因為它依賴其他表已存在
-        const pkUniqueElts = tableElts.filter((e) => {
-            const c = asAstNode(e.Constraint);
-            if (!c) return false;
-            const contype = asString(c.contype);
-            return contype === "CONSTR_PRIMARY" || contype === "CONSTR_UNIQUE";
-        });
-
-        const eltSqls: string[] = await Promise.all(
-            columnElts.map((colEl) => renderColumn(colEl, version)),
-        );
-
-        for (const conEl of pkUniqueElts) {
-            eltSqls.push(await renderConstraint(conEl, version));
-        };
-
-        await client.query(
-            `CREATE TABLE ${CHECK_SCHEMA}."${tableName}" (${eltSqls.join(", ")})`,
-        );
-    };
-};
-
-/**
- * 把這張表的表級約束加到 `__expected_check.<tableName>`，讀回 PG 正規化後的定義。
- *
- * 內部用 BEGIN + `SET LOCAL search_path` 隔離：
- *   - `search_path = __expected_check, public` 讓 FK 的 `REFERENCES rpg_users`
- *     解析到 `__expected_check.rpg_users`，且輸出時**不帶 schema 前綴**
- *     （跟正式表一樣）→ 兩邊定義字串可以直接比對。
- *   - `SET LOCAL` 只在本次 transaction 有效，不會污染 `pool.query()` 借到的其他連線。
- */
-async function getExpectedConstraints(
-    client: import("pg").PoolClient,
-    tableName: string,
-    constraintElts: AstNode[],
-    version: number,
-): Promise<Map<string, ExpectedConstraint>> {
-    const bodies = new Map<string, string>();
-    for (const conEl of constraintElts) {
-        const constraint = asAstNode(conEl.Constraint);
-        const name = asString(constraint?.conname);
-        if (!name) continue; // 無名約束跳過（由呼叫端 warn）
-        bodies.set(name, await renderConstraint(conEl, version));
-    };
-
-    const result = new Map<string, ExpectedConstraint>();
-    if (bodies.size === 0) return result;
-
-    await client.query("BEGIN");
+async function parseTableCreateSql(
+    table_name: SQLTable,
+    createSql: string,
+): Promise<ParsedTableResult> {
+    let parsed: unknown;
     try {
-        await client.query(`SET LOCAL search_path TO ${CHECK_SCHEMA}, public`);
-
-        // buildCheckSchema 已經先建好 PK / UNIQUE（為了讓 FK 能解析），
-        // 這裡只 ADD 還沒存在的約束，避免重複 ADD 造成 duplicate constraint。
-        const existing = await client.query<{ conname: string; }>(`
-            SELECT conname
-            FROM pg_constraint
-            WHERE conrelid = $1::regclass
-        `, [tableName]);
-        const existingNames = new Set(existing.rows.map((r) => r.conname));
-
-        for (const [name, body] of bodies) {
-            if (existingNames.has(name)) continue;
-            await client.query(`ALTER TABLE "${tableName}" ADD ${body}`);
+        parsed = await parse(createSql);
+    } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+            table_name,
+            error: `表 ${table_name} 的 SQL 解析失敗: ${message}`,
         };
-
-        const { rows } = await client.query<{ conname: string; def: string; }>(`
-            SELECT conname, pg_get_constraintdef(oid) AS def
-            FROM pg_constraint
-            WHERE conrelid = $1::regclass
-        `, [tableName],
-        );
-
-        for (const r of rows) {
-            const body = bodies.get(r.conname);
-            if (body) result.set(r.conname, { def: r.def, body });
-        };
-    } finally {
-        try { await client.query("ROLLBACK"); } catch { /* ignore */ };
     };
 
-    return result;
+    if (!isRecord(parsed)) {
+        return {
+            table_name,
+            error: `表 ${table_name} 的 SQL 解析結果格式不正確`,
+        };
+    };
+
+    const version: number = asNumber(parsed.version) ?? 0;
+    const rawStmts: RawStmt[] = asAstArray(parsed.stmts);
+
+    let createBody: AstNode | undefined;
+    const indexBodies: AstNode[] = [];
+
+    for (const raw of rawStmts) {
+        const stmt = asAstNode(raw.stmt);
+        if (!stmt) continue;
+
+        const createBodyCandidate = asAstNode(stmt.CreateStmt);
+        if (createBodyCandidate && getRelationRelname(createBodyCandidate) === table_name) {
+            createBody = createBodyCandidate;
+        };
+
+        const indexBody = asAstNode(stmt.IndexStmt);
+        if (indexBody && getRelationRelname(indexBody) === table_name) {
+            indexBodies.push(indexBody);
+        };
+    };
+
+    return {
+        table_name,
+        info: { version, createBody, indexBodies },
+    };
 };
 
 /* ------------------------------------------------------------------ */
@@ -373,90 +352,213 @@ async function getExpectedConstraints(
  *   - 補上 / 更新定義有變的約束（CHECK / UNIQUE / PK / FK）
  *   - 補上缺少的索引
  */
-export async function update_tables(cache: boolean = true): Promise<void> {
+export async function update_tables(cache: boolean = true, ignore: Set<SQLTable> = new Set()): Promise<void> {
     const logger = get_logger();
     const { TABLES_METADATA } = await importModules("./config.ts", cache) as typeof import("./config");
 
-    const pool = getPool();
+    const entries = Object.entries(TABLES_METADATA) as [SQLTable, TableMeta][];
     const client = await connectPool();
-
-    let checkSchemaReady = false;
 
     logger.info("正在檢查資料庫表結構");
 
     try {
-        for (const [table_name, meta] of Object.entries(TABLES_METADATA)) {
-            if (!meta.CREATE) continue;
+        /* ---------- 0. 每張表的 CREATE 只解析一次 ---------- */
+        const parsedTables = new Map<SQLTable, ParsedTableInfo>();
+        const parseResults = await Promise.all(
+            entries
+                .filter(([, meta]) => meta.CREATE !== undefined)
+                .map(([table_name, meta]) => parseTableCreateSql(table_name, meta.CREATE!)),
+        );
+        for (const result of parseResults) {
+            if ("error" in result) {
+                logger.error(result.error);
+            } else {
+                parsedTables.set(result.table_name, result.info);
+            };
+        };
 
-            // 表不存在就跳過（交給 create_tables 處理）
-            const existsResult = await pool.query<{ exists: boolean; }>(
-                `SELECT to_regclass($1) IS NOT NULL AS exists`,
-                [table_name],
-            );
-            if (!existsResult.rows[0]?.exists) continue;
+        const candidateTables: SQLTable[] = entries
+            .filter(([table_name, meta]) => meta.CREATE !== undefined && !ignore.has(table_name))
+            .map(([table_name]) => table_name);
 
-            /* ---------- 0. 一次解析所有語句 ---------- */
-            let parsed: unknown;
-            try {
-                parsed = await parse(meta.CREATE);
-            } catch (err) {
-                logger.error(
-                    err instanceof Error
-                        ? `表 ${table_name} 的 SQL 解析失敗: ${err.message}`
-                        : String(err),
-                );
-                continue;
+        /* ---------- 1. 批次讀取：存在性／欄位／正式約束／索引 ---------- */
+        const candidateIndexNames = new Set<string>();
+        for (const table_name of candidateTables) {
+            const info = parsedTables.get(table_name);
+            if (!info?.createBody) continue;
+            for (const indexBody of info.indexBodies) {
+                const indexName = asString(indexBody.idxname);
+                if (indexName) candidateIndexNames.add(indexName);
+            };
+        };
+
+        const existingTables = new Set<string>();
+        const columnsByTable = new Map<string, Set<string>>();
+        const actualConstraintsByTable = new Map<string, Map<string, string>>();
+        const existingIndexNames = new Set<string>();
+
+        if (candidateTables.length > 0) {
+            const tableArray = sqlTextArray(candidateTables);
+            const readStatements = [
+                `SELECT name, to_regclass(name) IS NOT NULL AS table_exists
+                 FROM unnest(${tableArray}) AS name`,
+                `SELECT table_name, column_name
+                 FROM information_schema.columns
+                 WHERE table_schema = current_schema()
+                     AND table_name = ANY(${tableArray})`,
+                `SELECT c.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS def
+                 FROM pg_constraint con
+                 JOIN pg_class c ON c.oid = con.conrelid
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = current_schema()
+                     AND c.relname = ANY(${tableArray})`,
+                `SELECT indexname
+                 FROM pg_indexes
+                 WHERE schemaname = current_schema()
+                     AND indexname = ANY(${sqlTextArray([...candidateIndexNames])})`,
+            ];
+
+            const readResults = await runQueryStatements(client, readStatements.join(";\n") + ";");
+
+            for (const row of readResults[0]?.rows ?? []) {
+                const name = asString(row.name);
+                if (name && Boolean(row.table_exists)) existingTables.add(name);
             };
 
-            if (!isRecord(parsed)) {
-                logger.error(`表 ${table_name} 的 SQL 解析結果格式不正確`);
-                continue;
-            };
-
-            const version: number = asNumber(parsed.version) ?? 0;
-            const rawStmts: RawStmt[] = asAstArray(parsed.stmts);
-
-            let createBody: AstNode | undefined;
-            const indexBodies: AstNode[] = [];
-
-            for (const raw of rawStmts) {
-                const stmt = asAstNode(raw.stmt);
-                if (!stmt) continue;
-
-                const createBodyCandidate = asAstNode(stmt.CreateStmt);
-                if (createBodyCandidate && getRelationRelname(createBodyCandidate) === table_name) {
-                    createBody = createBodyCandidate;
+            for (const row of readResults[1]?.rows ?? []) {
+                const table_name = asString(row.table_name);
+                const column_name = asString(row.column_name);
+                if (!table_name || !column_name) continue;
+                let columns = columnsByTable.get(table_name);
+                if (!columns) {
+                    columns = new Set<string>();
+                    columnsByTable.set(table_name, columns);
                 };
-
-                const indexBody = asAstNode(stmt.IndexStmt);
-                if (indexBody && getRelationRelname(indexBody) === table_name) {
-                    indexBodies.push(indexBody);
-                };
+                columns.add(column_name);
             };
 
-            if (!createBody) {
+            for (const row of readResults[2]?.rows ?? []) {
+                const table_name = asString(row.table_name);
+                const conname = asString(row.conname);
+                const def = asString(row.def);
+                if (!table_name || !conname || !def) continue;
+                let constraints = actualConstraintsByTable.get(table_name);
+                if (!constraints) {
+                    constraints = new Map<string, string>();
+                    actualConstraintsByTable.set(table_name, constraints);
+                };
+                constraints.set(conname, def);
+            };
+
+            for (const row of readResults[3]?.rows ?? []) {
+                const indexName = asString(row.indexname);
+                if (indexName) existingIndexNames.add(indexName);
+            };
+        };
+
+        const processedTables: [SQLTable, ParsedTableInfo][] = [];
+        for (const table_name of candidateTables) {
+            const info = parsedTables.get(table_name);
+            if (!info) continue; // parse 失敗已在上面記過 log
+            if (!existingTables.has(table_name)) continue;
+            if (!info.createBody) {
                 logger.warn(`找不到表 ${table_name} 的 CREATE TABLE 定義`);
                 continue;
             };
+            processedTables.push([table_name, info]);
+        };
 
-            const tableElts = asAstArray(createBody.tableElts);
+        /* ---------- 2. 預算約束 body／暫存 schema 批次 SQL ---------- */
+        const bodiesByTable = new Map<string, Map<string, string>>();
+        const alterStatements: string[] = [];
+
+        for (const [table_name, info] of processedTables) {
+            const tableElts = asAstArray(info.createBody!.tableElts);
+            const constraintElts = tableElts.filter((e) => !!e.Constraint);
+            const bodies = new Map<string, string>();
+
+            for (const conEl of constraintElts) {
+                const constraint = asAstNode(conEl.Constraint);
+                if (!constraint) continue;
+                const name = asString(constraint.conname);
+                if (!name) continue; // 無名約束跳過（由處理迴圈 warn）
+
+                const body = await renderConstraint(conEl, info.version);
+                bodies.set(name, body);
+
+                // buildCheckSchema 已建好 PK / UNIQUE，這裡只補其餘約束
+                const contype = asString(constraint.contype);
+                if (contype !== "CONSTR_PRIMARY" && contype !== "CONSTR_UNIQUE") {
+                    alterStatements.push(
+                        `ALTER TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} ADD ${body}`,
+                    );
+                };
+            };
+
+            if (bodies.size > 0) bodiesByTable.set(table_name, bodies);
+        };
+
+        let expectedScript: string | undefined;
+        if (bodiesByTable.size > 0) {
+            const createTableSqls: string[] = [];
+            for (const [table_name, meta] of entries) {
+                if (meta.CREATE === undefined) continue;
+                const info = parsedTables.get(table_name);
+                if (!info?.createBody) continue;
+
+                const tableElts = asAstArray(info.createBody.tableElts);
+                const columnElts = tableElts.filter((e) => !!e.ColumnDef);
+                const pkUniqueElts = tableElts.filter((e) => {
+                    const constraint = asAstNode(e.Constraint);
+                    if (!constraint) return false;
+                    const contype = asString(constraint.contype);
+                    return contype === "CONSTR_PRIMARY" || contype === "CONSTR_UNIQUE";
+                });
+
+                const eltSqls: string[] = await Promise.all(
+                    columnElts.map((colEl) => renderColumn(colEl, info.version)),
+                );
+                for (const conEl of pkUniqueElts) {
+                    eltSqls.push(await renderConstraint(conEl, info.version));
+                };
+
+                createTableSqls.push(
+                    `CREATE TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} (${eltSqls.join(", ")})`,
+                );
+            };
+
+            const expectedTables = [...bodiesByTable.keys()];
+            const selectSql = `SELECT c.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS def
+                FROM pg_constraint con
+                JOIN pg_class c ON c.oid = con.conrelid
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = ${quoteLiteral(CHECK_SCHEMA)}
+                    AND c.relname = ANY(${sqlTextArray(expectedTables)})`;
+
+            expectedScript = [
+                `DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`,
+                "BEGIN",
+                `CREATE SCHEMA ${CHECK_SCHEMA}`,
+                `SET LOCAL search_path TO ${CHECK_SCHEMA}, public`,
+                ...createTableSqls,
+                ...alterStatements,
+                selectSql,
+                "ROLLBACK",
+            ].join(";\n") + ";";
+        };
+
+        /* ---------- 3. 逐項處理（罕見漂移寫入維持順序與逐項 log） ---------- */
+        let expectedRan = false;
+        const expectedDefsByTable = new Map<string, Map<string, string>>();
+
+        for (const [table_name, info] of processedTables) {
+            const tableElts = asAstArray(info.createBody!.tableElts);
             const columnElts = tableElts.filter((e) => !!e.ColumnDef);
             const constraintElts = tableElts.filter((e) => !!e.Constraint);
+            const version = info.version;
 
-            /* ---------- 1. 補上缺少的欄位 ---------- */
-            const colResult = await pool.query<{ column_name: string; }>(
-                `
-                SELECT column_name
-                FROM information_schema.columns
-                WHERE table_schema = current_schema()
-                    AND table_name = $1
-                `,
-                [table_name],
-            );
-            const existingColumns = new Set<string>(
-                colResult.rows.map((r) => r.column_name),
-            );
-
+            /* ---------- 3.1 補上缺少的欄位 ---------- */
+            const existingColumns = columnsByTable.get(table_name) ?? new Set<string>();
             for (const colEl of columnElts) {
                 const columnDef = asAstNode(colEl.ColumnDef);
                 if (!columnDef) continue;
@@ -467,8 +569,8 @@ export async function update_tables(cache: boolean = true): Promise<void> {
                 logger.info(`表 ${table_name} 補上欄位: ${colName}`);
                 try {
                     const colSql = await renderColumn(colEl, version);
-                    await pool.query(
-                        `ALTER TABLE "${table_name}" ADD COLUMN ${colSql}`,
+                    await client.query(
+                        `ALTER TABLE ${quoteIdent(table_name)} ADD COLUMN ${colSql}`,
                     );
                 } catch (err) {
                     logger.error(
@@ -479,14 +581,37 @@ export async function update_tables(cache: boolean = true): Promise<void> {
                 };
             };
 
-            /* ---------- 2. 補上／更新約束 ---------- */
-            // 首次進入約束處理時才建置 __expected_check（避免沒約束時白花時間）
-            if (!checkSchemaReady && constraintElts.length > 0) {
-                await buildCheckSchema(client, TABLES_METADATA);
-                checkSchemaReady = true;
+            /* ---------- 3.2 補上／更新約束 ---------- */
+            // 首次進入約束處理時才執行暫存 schema（避免沒約束時白花往返）
+            if (!expectedRan && constraintElts.length > 0 && expectedScript) {
+                try {
+                    const expectedResults = await runQueryStatements(client, expectedScript);
+                    const selectResult = expectedResults.find((r) => r.command === "SELECT");
+
+                    for (const row of selectResult?.rows ?? []) {
+                        const tableName = asString(row.table_name);
+                        const conname = asString(row.conname);
+                        const def = asString(row.def);
+                        if (!tableName || !conname || !def) continue;
+
+                        const bodies = bodiesByTable.get(tableName);
+                        if (!bodies?.has(conname)) continue;
+
+                        let expectedMap = expectedDefsByTable.get(tableName);
+                        if (!expectedMap) {
+                            expectedMap = new Map<string, string>();
+                            expectedDefsByTable.set(tableName, expectedMap);
+                        };
+                        expectedMap.set(conname, def);
+                    };
+                } catch (err) {
+                    try { await client.query("ROLLBACK"); } catch { /* ignore */ };
+                    throw err;
+                };
+                expectedRan = true;
             };
 
-            // 2a. 先唸一下 AST 裡哪些約束沒有名字（PG 無法自動對應）
+            // 3.2a. 先唸一下 AST 裡哪些約束沒有名字（PG 無法自動對應）
             for (const conEl of constraintElts) {
                 const constraint = asAstNode(conEl.Constraint);
                 if (constraint && !asString(constraint.conname)) {
@@ -496,30 +621,18 @@ export async function update_tables(cache: boolean = true): Promise<void> {
                 };
             };
 
-            if (checkSchemaReady) {
-                // 2b. 現況（正式表）
-                const conResult = await client.query<{ conname: string; def: string; }>(
-                    `
-                    SELECT conname, pg_get_constraintdef(oid) AS def
-                    FROM pg_constraint
-                    WHERE conrelid = $1::regclass
-                    `,
-                    [table_name],
-                );
-                const existingMap = new Map<string, string>(
-                    conResult.rows.map((r) => [r.conname, r.def]),
-                );
+            if (expectedRan) {
+                const expectedForTable = expectedDefsByTable.get(table_name);
+                const existingMap = actualConstraintsByTable.get(table_name) ?? new Map<string, string>();
+                const bodies = bodiesByTable.get(table_name) ?? new Map<string, string>();
 
-                // 2c. 期望（__expected_check 上的正規化定義）
-                const expected = await getExpectedConstraints(
-                    client, table_name, constraintElts, version,
-                );
-
-                // 2d. 逐一比對，不一致就 DROP + ADD
-                for (const [name, { def: expectedDef, body }] of expected) {
+                // 3.2b. 逐一比對，不一致就 DROP + ADD
+                for (const [name, expectedDef] of expectedForTable ?? []) {
                     const actualDef = existingMap.get(name);
-
                     if (actualDef === expectedDef) continue; // 完全沒變
+
+                    const body = bodies.get(name);
+                    if (!body) continue;
 
                     const isUpdate = actualDef !== undefined;
                     logger.info(
@@ -533,11 +646,11 @@ export async function update_tables(cache: boolean = true): Promise<void> {
                     try {
                         if (isUpdate) {
                             await client.query(
-                                `ALTER TABLE "${table_name}" DROP CONSTRAINT "${name}"`,
+                                `ALTER TABLE ${quoteIdent(table_name)} DROP CONSTRAINT ${quoteIdent(name)}`,
                             );
                         };
                         await client.query(
-                            `ALTER TABLE "${table_name}" ADD ${body}`,
+                            `ALTER TABLE ${quoteIdent(table_name)} ADD ${body}`,
                         );
                         await client.query("COMMIT");
                     } catch (err) {
@@ -551,28 +664,19 @@ export async function update_tables(cache: boolean = true): Promise<void> {
                 };
             };
 
-            /* ---------- 3. 補上缺少的索引 ---------- */
-            for (const indexBody of indexBodies) {
+            /* ---------- 3.3 補上缺少的索引 ---------- */
+            for (const indexBody of info.indexBodies) {
                 const indexName = asString(indexBody.idxname);
                 if (!indexName) {
                     logger.warn(`表 ${table_name} 有無法辨識名稱的索引`);
                     continue;
                 };
-
-                const idxExists = await pool.query<Record<string, unknown>>(
-                    `
-                    SELECT 1 FROM pg_indexes
-                    WHERE schemaname = current_schema()
-                        AND indexname = $1
-                    `,
-                    [indexName],
-                );
-                if (idxExists.rows.length > 0) continue;
+                if (existingIndexNames.has(indexName)) continue;
 
                 logger.info(`表 ${table_name} 補上索引: ${indexName}`);
                 try {
                     const indexSql = await deparseStmt({ IndexStmt: indexBody }, version);
-                    await pool.query(indexSql);
+                    await client.query(indexSql);
                 } catch (err) {
                     logger.error(
                         err instanceof Error
@@ -583,11 +687,6 @@ export async function update_tables(cache: boolean = true): Promise<void> {
             };
         };
     } finally {
-        if (checkSchemaReady) {
-            try {
-                await client.query(`DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`);
-            } catch { /* ignore */ }
-        }
         client.release();
     };
 

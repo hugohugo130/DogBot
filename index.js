@@ -263,13 +263,17 @@ client.once(Events.ClientReady, async () => {
 });
 
 if (import.meta.main) {
-    await validateTableCreateSql();
-    await create_tables(!global.noCache);
-    await update_tables(!global.noCache)
-    const [_, __, ffprobeInstalled] = await Promise.all([
-        update_items(),
+    const [checkDBCorruptedPromise, ffprobePromise] = [
         checkDBFilesCorrupted(),
         IsFFprobeInstalled(),
+    ];
+    await validateTableCreateSql();
+    const created_tables = await create_tables(!global.noCache);
+    await update_tables(!global.noCache, created_tables);
+    const [_, __, ffprobeInstalled] = await Promise.all([
+        update_items(),
+        checkDBCorruptedPromise,
+        ffprobePromise,
     ]);
 
     if (musicSearchEngine.length && !ffprobeInstalled) {
