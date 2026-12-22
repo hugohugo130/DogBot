@@ -538,6 +538,22 @@ class MusicQueue {
                             break;
                         }
 
+                        case loopStatus.AUTO: { // 自動推薦
+                            if (this.tracks.length > 0) {
+                                await this.nextTrack();
+                                break;
+                            };
+
+                            const related = await this.#getAutoRecommendation();
+                            if (related) {
+                                await this.play(related);
+                                break;
+                            };
+
+                            this.stopPlaying();
+                            break;
+                        }
+
                         case loopStatus.DISABLED: { // 循環已關閉
                             await this.nextTrack();
                             break;
@@ -569,6 +585,42 @@ class MusicQueue {
         };
 
         return this.guild;
+    };
+
+    /**
+     * Fetch a related track for AUTO (自動推薦) mode.
+     * Only SoundCloud tracks have a related-tracks source; anything else returns null.
+     * @returns {Promise<MusicTrack | null>}
+     */
+    async #getAutoRecommendation() {
+        const current = this.currentTrack;
+        if (!current || current.source !== "soundcloud") return null;
+
+        try {
+            const engine = await getMusicEngine("soundcloud");
+            if (!engine || typeof engine.get_related_tracks !== "function") return null;
+
+            /** @type {import("soundcloud.ts").SoundcloudTrackSearch} */
+            const result = await engine.get_related_tracks(current.id);
+            const raw = Array.isArray(result)
+                ? result
+                : Array.isArray(result?.collection)
+                    ? result.collection
+                    : null;
+
+            if (!raw?.length) return null;
+
+            const tracks = await fixStructure(raw);
+            const blocked = new Set([current.id, current.url]);
+            for (const queued of this.tracks) {
+                blocked.add(queued.id);
+                blocked.add(queued.url);
+            };
+
+            return tracks.find((t) => !blocked.has(t.id) && !blocked.has(t.url)) ?? null;
+        } catch {
+            return null;
+        };
     };
 
     /**

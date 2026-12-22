@@ -68,7 +68,7 @@ async function get_track_info(url: string): Promise<import("soundcloud.ts").Soun
     return await sc.tracks.get(url);
 };
 
-async function get_related_tracks(track_id: string | number): Promise<import("soundcloud.ts").SoundcloudSearch> {
+async function get_related_tracks(track_id: string | number): Promise<import("soundcloud.ts").SoundcloudTrackSearch> {
     return await sc.tracks.related(track_id);
 };
 
