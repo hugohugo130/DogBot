@@ -7,6 +7,7 @@ import {
 import {
     connectPool,
     getPool,
+    type PoolClient,
 } from "./db.ts";
 import {
     RPGData,
@@ -257,6 +258,53 @@ export async function save_inventory(userid: string, inventory: RPGInventory): P
 // #endregion [inventory]
 
 // #region [rpg_transactions]
+function assertTransferAmount(amount: number): void {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+        throw new Error("Amount must be a positive safe integer");
+    };
+};
+
+async function ensureRpgUsers(client: PoolClient, userIds: string[]): Promise<void> {
+    const uniqueIds = [...new Set(userIds)];
+    const params = uniqueIds.map((_, i) => `($${i + 1}::bigint)`);
+    await client.query(`
+        INSERT INTO rpg_users (user_id)
+        VALUES ${params.join(", ")}
+        ON CONFLICT (user_id) DO NOTHING
+    `, uniqueIds);
+};
+
+async function lockRpgUserMoney(client: PoolClient, userIds: string[]): Promise<Map<string, number>> {
+    const sortedIds = [...new Set(userIds)].sort((a, b) => {
+        const na = BigInt(a);
+        const nb = BigInt(b);
+        return na < nb ? -1 : na > nb ? 1 : 0;
+    });
+
+    const balances = new Map<string, number>();
+    for (const userId of sortedIds) {
+        const { rows } = await client.query(`
+            SELECT money
+            FROM rpg_users
+            WHERE user_id = $1::bigint
+            FOR UPDATE
+        `, [userId]);
+
+        if (!rows.length) {
+            throw new Error("Failed to lock user money rows");
+        };
+        balances.set(userId, Number(rows[0].money));
+    };
+
+    return balances;
+};
+
+async function insertTransactionRecord(client: PoolClient, original_user: string, target_user: string, type: string, amount: number): Promise<void> {
+    await client.query(`
+        INSERT INTO rpg_transactions (created_at, original_user, target_user, type, amount)
+        VALUES (now(), $1, $2, $3, $4::bigint)
+    `, [original_user, target_user, type, amount]);
+};
 
 /**
  * 從 SQL 資料庫中 讀取 RPG 交易資料
@@ -313,6 +361,156 @@ export async function add_transaction(transaction: TransactionsInfo): Promise<vo
             amount,
         ],
     );
+};
+
+export async function transfer_money_between_users({ from_user_id, to_user_id, amount, type }: {
+    from_user_id: string;
+    to_user_id: string;
+    amount: number;
+    type: string;
+}): Promise<{
+    from_money: number;
+    to_money: number;
+}> {
+    assertTransferAmount(amount);
+    if (from_user_id === to_user_id) throw new Error("Cannot transfer money to yourself");
+
+    const client = await connectPool();
+    return await client.withTransaction(async () => {
+        await ensureRpgUsers(client, [from_user_id, to_user_id]);
+        const balances = await lockRpgUserMoney(client, [from_user_id, to_user_id]);
+
+        if ((balances.get(from_user_id) ?? 0) < amount) {
+            throw new Error("Insufficient balance");
+        };
+
+        await client.query(`
+            UPDATE rpg_users
+            SET money = money - $2::bigint
+            WHERE user_id = $1::bigint
+                AND money >= $2::bigint
+        `, [from_user_id, amount]);
+        await client.query(`
+            UPDATE rpg_users
+            SET money = money + $2::bigint
+            WHERE user_id = $1::bigint
+        `, [to_user_id, amount]);
+        await insertTransactionRecord(client, `<@${from_user_id}>`, `<@${to_user_id}>`, type, amount);
+
+        return {
+            from_money: (balances.get(from_user_id) ?? 0) - amount,
+            to_money: (balances.get(to_user_id) ?? 0) + amount,
+        };
+    });
+};
+
+export async function execute_shop_purchase({ buyer_id, seller_id, item_id, amount, price }: {
+    buyer_id: string;
+    seller_id: string;
+    item_id: string;
+    amount: number;
+    price: number;
+}): Promise<{
+    buyer_money: number;
+    seller_money: number;
+    buyer_item_amount: number;
+}> {
+    assertTransferAmount(amount);
+    assertTransferAmount(price);
+    if (buyer_id === seller_id) throw new Error("Cannot buy from yourself");
+
+    const total_price = amount * price;
+    if (!Number.isSafeInteger(total_price) || total_price <= 0) {
+        throw new Error("Invalid total price");
+    };
+
+    const client = await connectPool();
+    return await client.withTransaction(async () => {
+        await ensureRpgUsers(client, [buyer_id, seller_id]);
+        const balances = await lockRpgUserMoney(client, [buyer_id, seller_id]);
+
+        if ((balances.get(buyer_id) ?? 0) < total_price) {
+            throw new Error("Insufficient balance");
+        };
+
+        await client.query(`
+            UPDATE rpg_users
+            SET money = money - $2::bigint
+            WHERE user_id = $1::bigint
+                AND money >= $2::bigint
+        `, [buyer_id, total_price]);
+        await client.query(`
+            UPDATE rpg_users
+            SET money = money + $2::bigint
+            WHERE user_id = $1::bigint
+        `, [seller_id, total_price]);
+
+        const inventoryRes = await client.query(`
+            INSERT INTO inventory (user_id, item_id, amount)
+            VALUES ($1::bigint, $2::text, $3::bigint)
+            ON CONFLICT (user_id, item_id)
+                DO UPDATE SET amount = inventory.amount + EXCLUDED.amount
+            RETURNING amount
+        `, [buyer_id, item_id, amount]);
+        if (!inventoryRes.rows.length) {
+            throw new Error("Failed to add purchased item");
+        };
+
+        await insertTransactionRecord(client, `<@${buyer_id}>`, `<@${seller_id}>`, "購買物品付款", total_price);
+
+        return {
+            buyer_money: (balances.get(buyer_id) ?? 0) - total_price,
+            seller_money: (balances.get(seller_id) ?? 0) + total_price,
+            buyer_item_amount: Number(inventoryRes.rows[0].amount),
+        };
+    });
+};
+
+export async function execute_system_sale({ user_id, item_id, amount, total_price }: {
+    user_id: string;
+    item_id: string;
+    amount: number;
+    total_price: number;
+}): Promise<{
+    user_money: number;
+    remaining_item_amount: number;
+}> {
+    assertTransferAmount(amount);
+    assertTransferAmount(total_price);
+
+    const client = await connectPool();
+    return await client.withTransaction(async () => {
+        await ensureRpgUsers(client, [user_id]);
+
+        const inventoryRes = await client.query(`
+            UPDATE inventory
+            SET amount = amount - $3::bigint
+            WHERE user_id = $1::bigint
+                AND item_id = $2::text
+                AND amount >= $3::bigint
+            RETURNING amount
+        `, [user_id, item_id, amount]);
+        if (inventoryRes.rowCount === 0) {
+            throw new Error("Not enough item");
+        };
+
+        const moneyRes = await client.query(`
+            UPDATE rpg_users
+            SET money = money + $2::bigint
+            WHERE user_id = $1::bigint
+            RETURNING money
+        `, [user_id, total_price]);
+        if (!moneyRes.rows.length) {
+            throw new Error("Failed to credit sale proceeds");
+        };
+
+        await insertTransactionRecord(client, "系統", `<@${user_id}>`, "出售物品所得", total_price);
+
+        return {
+            user_money: Number(moneyRes.rows[0].money),
+            remaining_item_amount: Number(inventoryRes.rows[0].amount),
+        };
+    });
 };
 
 // #endregion [rpg_transactions]
@@ -591,7 +789,7 @@ export async function in_privacy(userid: string, key: RPGPrivacy): Promise<boole
 /**
  * 事務內版本：假設呼叫端已上 advisory lock，且處於 transaction 中。
  */
-async function _addAutoEatTx(client: import("pg").PoolClient, userid: string, itemid: string): Promise<boolean> {
+async function _addAutoEatTx(client: PoolClient, userid: string, itemid: string): Promise<boolean> {
     const command = `
         INSERT INTO rpg_auto_eat (user_id, position, item_id)
         SELECT $1,
@@ -613,7 +811,7 @@ async function _addAutoEatTx(client: import("pg").PoolClient, userid: string, it
 /**
  * 事務內版本：假設呼叫端已上 advisory lock。
  */
-async function _removeAutoEatTx(client: import("pg").PoolClient, userid: string, itemid: string): Promise<boolean> {
+async function _removeAutoEatTx(client: PoolClient, userid: string, itemid: string): Promise<boolean> {
     const del = `
         DELETE FROM rpg_auto_eat
         WHERE user_id = $1 AND item_id = $2

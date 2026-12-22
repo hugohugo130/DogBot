@@ -603,7 +603,47 @@ async function save_shop_data(userid, shop_data) {
 
     data[userid] = order_data(data[userid], shop_emptyeg);
 
-    await writeJson(rpg_shop_file, data);
+    await writeShopFile(data);
+};
+
+const shopLocks = new Map();
+
+/**
+ * Serialize shop load-modify-save operations for a single seller.
+ * Callers must hold this lock across the whole load -> validate -> mutate -> save sequence.
+ * @template T
+ * @param {string} userid
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+async function withShopLock(userid, fn) {
+    const previous = shopLocks.get(userid) ?? Promise.resolve();
+    let release = () => {};
+    /** @type {Promise<void>} */
+    const current = new Promise((resolve) => { release = () => { resolve(); }; });
+    shopLocks.set(userid, current);
+
+    await previous;
+    try {
+        return await fn();
+    } finally {
+        release();
+        if (shopLocks.get(userid) === current) shopLocks.delete(userid);
+    };
+};
+
+/**
+ * @param {object} data
+ */
+async function writeShopFile(data) {
+    const tempPath = `${rpg_shop_file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+        await fsp.writeFile(tempPath, stringify(data));
+        await fsp.rename(tempPath, rpg_shop_file);
+    } catch (err) {
+        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        throw err;
+    };
 };
 
 /**
@@ -832,6 +872,7 @@ export {
     getPrefixes,
     load_shop_data,
     save_shop_data,
+    withShopLock,
     load_farm_data,
     save_farm_data,
     load_bake_data,

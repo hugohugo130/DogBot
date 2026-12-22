@@ -47,6 +47,7 @@ import {
 import {
     load_shop_data,
     save_shop_data,
+    withShopLock,
     load_bake_data,
     save_bake_data,
     load_smelt_data,
@@ -80,6 +81,7 @@ import {
     autoEat_selectCanFeed,
     autoEat_selectWantFeedBy,
     run_rpg_command,
+    sell_data,
 } from "../../utils/rpg.ts";
 import {
     get_farm_info_embed,
@@ -103,6 +105,7 @@ import {
     embed_sign_color,
     embed_marry_color,
     embed_guide_color,
+    cannot_sell,
 } from "../../utils/config.ts";
 import {
     getQueueListEmbedRow,
@@ -143,7 +146,10 @@ import {
     getAutoEatOrder,
     reorderAutoEat,
     load_partner,
-    set_feed_settings
+    set_feed_settings,
+    transfer_money_between_users,
+    execute_shop_purchase,
+    execute_system_sale
 } from "../../utils/db/rpg.ts";
 import {
     getPartnerList,
@@ -1109,42 +1115,40 @@ export async function execute(client, int) {
             }
             case "pay_confirm": {
                 const [targetUserId, amount_str] = otherCustomIDs;
+                const amount = parseInt(amount_str);
 
-                const [_, rpg_data, target_user_rpg_data, [emoji_cross, emoji_top]] = await Promise.all([
+                const [_, rpg_data, [emoji_cross, emoji_top]] = await Promise.all([
                     interaction.deferUpdate(),
                     load_rpg_data(user.id),
-                    load_rpg_data(targetUserId),
                     get_emojis(["crosS", "top"], client),
                 ]);
 
-                /** @type {number}*/
-                const amount = parseInt(amount_str);
-
-                if (rpg_data.money < amount) {
+                if (!Number.isSafeInteger(amount) || amount <= 0 || targetUserId === user.id) {
                     const embed = new EmbedBuilder()
                         .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 歐不!`)
-                        .setDescription(`你還差 \`${(amount - rpg_data.money).toLocaleString()}$\``)
+                        .setTitle(`${emoji_cross} | 錯誤的付款金額`)
                         .setEmbedFooter(interaction);
-
-                    return await message.reply({ embeds: [embed] });
+                    return await interaction.editReply({ embeds: [embed], components: [] });
                 };
 
-                await Promise.all([
-                    rpg_data.remove_money({
-                        amount: amount,
-                        original_user: `<@${user.id}>`,
-                        target_user: `<@${targetUserId}>`,
-                        type: `付款給`,
-                    }),
-                    target_user_rpg_data.add_money({
-                        amount: amount,
-                        original_user: `<@${user.id}>`,
-                        target_user: `<@${targetUserId}>`,
-                        type: `付款給`,
-                        record_transaction: false,
-                    }),
-                ]);
+                try {
+                    await transfer_money_between_users({
+                        from_user_id: user.id,
+                        to_user_id: targetUserId,
+                        amount,
+                        type: "付款給",
+                    });
+                } catch (err) {
+                    if (err instanceof Error && err.message === "Insufficient balance") {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 歐不!`)
+                            .setDescription(`你還差 \`${(rpg_data.money - amount).toLocaleString()}$\``)
+                            .setEmbedFooter(interaction);
+                        return await interaction.editReply({ embeds: [embed], components: [] });
+                    };
+                    throw err;
+                };
 
                 const embed = new EmbedBuilder()
                     .setColor(embed_default_color)
@@ -1263,29 +1267,42 @@ export async function execute(client, int) {
                 break;
             }
             case "sell": {
-                let [_, inventory, rpg_data] = await Promise.all([
-                    interaction.deferUpdate(),
-                    load_inventory(user.id),
-                    load_rpg_data(user.id),
-                ]);
-
                 const [item_id, amount_str, total_price_str] = otherCustomIDs;
-                if (!item_exists(item_id)) throw new Error("Invalid item");
-
                 const amount = parseInt(amount_str);
-                const total_price = Math.round(parseFloat(total_price_str));
+                const requested_total_price = Math.round(parseFloat(total_price_str));
 
-                await inventory.subtract_item(item_id, amount);
-
-                const [emoji_trade, ...__] = await Promise.all([
+                if (!item_exists(item_id)) throw new Error("Invalid item id");
+                const [_, rpg_data, emoji_trade] = await Promise.all([
+                    interaction.deferUpdate(),
+                    load_rpg_data(user.id),
                     get_emoji("trade", client),
-                    rpg_data.add_money({
-                        amount: total_price,
-                        original_user: "系統",
-                        target_user: `<@${user.id}>`,
-                        type: "出售物品所得",
-                    }),
                 ]);
+
+                const sellPrice = sell_data[item_id];
+                const expected_total_price = Number.isSafeInteger(amount) && amount > 0
+                    ? Math.round((sellPrice ?? Number.NaN) * amount)
+                    : Number.NaN;
+
+                if (
+                    !item_exists(item_id)
+                    || !Number.isSafeInteger(amount) || amount < 1
+                    || requested_total_price !== expected_total_price
+                    || cannot_sell.includes(item_id)
+                    || (rpg_data.job === "farmer" && item_id.endsWith("hoe"))
+                ) {
+                    return await interaction.editReply({ content: "", embeds: [], components: [] });
+                };
+
+                try {
+                    await execute_system_sale({
+                        user_id: user.id,
+                        item_id,
+                        amount,
+                        total_price: expected_total_price,
+                    });
+                } catch {
+                    return await interaction.editReply({ content: "", embeds: [], components: [] });
+                };
 
                 const embed = new EmbedBuilder()
                     .setColor(embed_default_color)
@@ -1350,99 +1367,124 @@ export async function execute(client, int) {
             }
             case "buy":
             case "buyc": {
-                let [buyerUserId, targetUserId, amount_str, price_str, item] = otherCustomIDs;
-                if (!item_exists(item)) {
-                    const emoji_cross = await get_emoji("crosS", client);
-
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 無效的物品`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.followUp({ embeds: [embed] });
-                };
-
-                await interaction.deferUpdate();
-
+                const [buyerUserId, targetUserId, amount_str, price_str, item] = otherCustomIDs;
                 const isConfirm = interactionCategory === "buyc";
-
                 const amount = parseInt(amount_str);
                 const price = parseInt(price_str);
 
-                const [[emoji_cross, emoji_store], buyerRPGData, buyerInventory, targetUserRPGData, targetUserShopData] = await Promise.all([
-                    get_emojis(["crosS", "store"], client),
+                const [_, buyerRPGData, [emoji_cross, emoji_store]] = await Promise.all([
+                    interaction.deferUpdate(),
                     load_rpg_data(buyerUserId),
-                    load_inventory(buyerUserId),
-                    load_rpg_data(targetUserId),
-                    load_shop_data(targetUserId),
+                    get_emojis(["crosS", "store"], client),
                 ]);
 
-                const item_data = targetUserShopData.items[item];
-
-                if (!item_data) {
+                if (
+                    !item_exists(item)
+                    || buyerUserId === targetUserId
+                    || !Number.isSafeInteger(amount) || amount < 1
+                    || !Number.isSafeInteger(price) || price < 1
+                ) {
                     const embed = new EmbedBuilder()
                         .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 沒有販賣這個物品`)
+                        .setTitle(`${emoji_cross} | 無效的交易`)
                         .setEmbedFooter(interaction);
-
                     return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                 };
 
-                if (item_data.amount < amount) {
+                return await withShopLock(targetUserId, async () => {
+                    const shop_data = await load_shop_data(targetUserId);
+                    const item_data = shop_data.items[item];
+
+                    if (!item_data || item_data.amount < amount || item_data.price !== price) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 沒有販賣這個物品`)
+                            .setEmbedFooter(interaction);
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (!shop_data.status && !isConfirm) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 該交易還沒有被店主授權`)
+                            .setEmbedFooter(interaction);
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    const item_name = get_name_of_id(item);
+                    const total_price = price * amount;
+
+                    try {
+                        await execute_shop_purchase({
+                            buyer_id: buyerUserId,
+                            seller_id: targetUserId,
+                            item_id: item,
+                            amount,
+                            price,
+                        });
+                    } catch (err) {
+                        if (err instanceof Error && err.message === "Insufficient balance") {
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 歐不！你沒錢了！`)
+                                .setDescription(`你還差 \`${(total_price - buyerRPGData.money).toLocaleString()}$\``)
+                                .setEmbedFooter(interaction);
+                            return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        };
+                        throw err;
+                    };
+
+                    // DB 已提交；扣減商店庫存，失敗時盡力回滾 DB 效果
+                    try {
+                        item_data.amount -= amount;
+                        if (item_data.amount <= 0) {
+                            delete shop_data.items[item];
+                        } else {
+                            shop_data.items[item] = item_data;
+                        };
+                        await save_shop_data(targetUserId, shop_data);
+                    } catch (err) {
+                        logger.error(`商店購買扣庫存失敗，嘗試回滾: ${util.inspect(err, { depth: null })}`);
+
+                        try {
+                            await transfer_money_between_users({
+                                from_user_id: targetUserId,
+                                to_user_id: buyerUserId,
+                                amount: total_price,
+                                type: "購買物品退款",
+                            });
+                        } catch (rollbackErr) {
+                            logger.error(`商店購買退款回滾失敗: ${util.inspect(rollbackErr, { depth: null })}`);
+                        };
+
+                        try {
+                            await (await load_inventory(buyerUserId)).subtract_item(item, amount);
+                        } catch (rollbackErr) {
+                            logger.error(`商店購買扣物回滾失敗: ${util.inspect(rollbackErr, { depth: null })}`);
+                        };
+
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 交易失敗`)
+                            .setDescription(`購買 ${item_name} \`x${amount.toLocaleString()}\` 時發生錯誤`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (isConfirm) await interaction.followUp({
+                        content: `${emoji_store} | 你同意了 <@${buyerUserId}> 以 \`${total_price}$\` 購買 ${item_name} \`x${amount}\` 的交易`,
+                        flags: MessageFlags.Ephemeral,
+                    });
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 沒有販賣那麼多物品`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 購買成功`)
+                        .setDescription(`你購買了 ${item_name} \`x${amount.toLocaleString()}\`，花費 \`${total_price.toLocaleString()}$\`${isConfirm ? "，\n經店家同意" : ""}`)
                         .setEmbedFooter(interaction);
-
-                    return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!targetUserShopData.status && !isConfirm) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 該交易還沒有被店主授權`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                const item_name = get_name_of_id(item);
-                const total_price = price * amount;
-
-                item_data.amount = (item_data.amount ?? 0) - amount;
-                targetUserShopData.items[item] = item_data;
-
-                await Promise.all([
-                    buyerInventory.add_item(item, amount),
-                    buyerRPGData.remove_money({
-                        amount: total_price,
-                        original_user: `<@${buyerUserId}>`,
-                        target_user: `<@${targetUserId}>`,
-                        type: `購買物品付款`,
-                    }),
-                    targetUserRPGData.add_money({
-                        amount: total_price,
-                        original_user: `<@${buyerUserId}>`,
-                        target_user: `<@${targetUserId}>`,
-                        type: `購買物品付款`,
-                        record_transaction: false,
-                    }),
-                    save_shop_data(targetUserId, targetUserShopData),
-                ]);
-
-                if (isConfirm) await interaction.followUp({
-                    content: `${emoji_store} | 你同意了 <@${buyerUserId}> 以 \`${total_price}$\` 購買 ${item_name} \`x${amount}\` 的交易`,
-                    flags: MessageFlags.Ephemeral,
+                    await interaction.editReply({ embeds: [embed], components: [] });
+                    return;
                 });
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 購買成功`)
-                    .setDescription(`你購買了 ${item_name} \`x${amount.toLocaleString()}\`，花費 \`${(total_price).toLocaleString()}$\`${isConfirm ? "，\n經店家同意" : ""}`)
-                    .setEmbedFooter(interaction);
-
-                await interaction.editReply({ embeds: [embed], components: [] });
-                break;
             }
             case "oven_bake": {
                 const [emoji_cross, ___] = await Promise.all([

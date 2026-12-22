@@ -256,16 +256,22 @@ export class RPGData extends UserDataBase {
 
         return await this._mutex.runExclusive(async () => {
             await this.poolWithUserID(async (pool, userID) => {
-                await pool.query(`
-                    UPDATE rpg_users
-                    SET money = money + $1::bigint
-                    WHERE user_id = $2::bigint
+                const res = await pool.query<{ money: bigint }>(`
+                    INSERT INTO rpg_users (user_id, money)
+                    VALUES ($2::bigint, $1::bigint)
+                    ON CONFLICT (user_id) DO UPDATE
+                    SET money = rpg_users.money + EXCLUDED.money
+                    RETURNING money
                 `,
                     [amount, userID],
                 );
-            });
 
-            this.money += amount;
+                if (res.rowCount === 0) {
+                    throw new Error("Failed to add money");
+                };
+
+                this.money = Number(res.rows[0].money);
+            });
 
             if (record_transaction) {
                 await add_transaction({
@@ -286,16 +292,22 @@ export class RPGData extends UserDataBase {
 
         return await this._mutex.runExclusive(async () => {
             await this.poolWithUserID(async (pool, userID) => {
-                await pool.query(`
+                const res = await pool.query(`
                     UPDATE rpg_users
                     SET money = money - $1::bigint
                     WHERE user_id = $2::bigint
+                        AND money >= $1::bigint
+                    RETURNING money
                 `,
                     [amount, userID],
                 );
-            });
 
-            this.money -= amount;
+                if (res.rowCount === 0) {
+                    throw new Error("Insufficient balance");
+                };
+
+                this.money = Number(res.rows[0].money);
+            });
 
             if (record_transaction) {
                 await add_transaction({
@@ -316,16 +328,22 @@ export class RPGData extends UserDataBase {
 
         await this._mutex.runExclusive(async () => {
             await this.poolWithUserID(async (pool, userID) => {
-                await pool.query(`
-                    UPDATE rpg_users
-                    SET money = $1::bigint
-                    WHERE user_id = $2::bigint
+                const res = await pool.query(`
+                    INSERT INTO rpg_users (user_id, money)
+                    VALUES ($2::bigint, $1::bigint)
+                    ON CONFLICT (user_id) DO UPDATE
+                    SET money = EXCLUDED.money
+                    RETURNING money
                 `,
                     [money, userID],
                 );
-            });
 
-            this.money = money;
+                if (res.rowCount === 0) {
+                    throw new Error("Failed to set money");
+                };
+
+                this.money = Number(res.rows[0].money);
+            });
         });
     };
 

@@ -67,6 +67,7 @@ import {
 import {
     load_shop_data,
     save_shop_data,
+    withShopLock,
     loadData,
 } from "../../utils/file.js";
 import {
@@ -597,198 +598,203 @@ const rpg_commands = {
 
         switch (subcommand) {
             case "add": {
-                /*
-                指令: shop add <商品名稱/ID> <數量> <售價>
-                範例: shop add 鑽石礦 2 600
-                範例2: shop add diamond_ore 2 600
-                */
-                let [_, item_name, given_amount, given_price] = args;
-                item_name = get_name_of_id(item_name); // 物品名稱
-                const item = /** @type {import("../../utils/rpg.ts").ItemKey} */ (get_id_of_name(item_name)); // 物品id
+                return await withShopLock(userid, async () => {
+                    if (!message.author) return;
+                    /*
+                    指令: shop add <商品名稱/ID> <數量> <售價>
+                    範例: shop add 鑽石礦 2 600
+                    範例2: shop add diamond_ore 2 600
+                    */
+                    let [_, item_name, given_amount, given_price] = args;
+                    item_name = get_name_of_id(item_name); // 物品名稱
+                    const item = /** @type {import("../../utils/rpg.ts").ItemKey} */ (get_id_of_name(item_name)); // 物品id
 
-                const [shop_data, inventory, inventory_item_amount] = await Promise.all([
-                    load_shop_data(userid),
-                    load_inventory(userid),
-                    given_amount === "all" ? await get_number_of_items(item, userid) : parseInt(given_amount) // 獲取所有物品數量
-                ]);
+                    const [shop_data, inventory, inventory_item_amount] = await Promise.all([
+                        load_shop_data(userid),
+                        load_inventory(userid),
+                        given_amount === "all" ? await get_number_of_items(item, userid) : parseInt(given_amount) // 獲取所有物品數量
+                    ]);
 
-                const status = shop_data.status ? "營業中" : "打烊";
-                let amount = inventory_item_amount || 1;
+                    const status = shop_data.status ? "營業中" : "打烊";
+                    let amount = inventory_item_amount || 1;
 
-                if (!
-                    Object.keys(name)
-                        .concat(Object.values(name))
-                        .includes(args[1])
-                ) {
-                    return await redirect({ client, message, command: "help shop", mode });
-                };
-
-                if (amount < 1) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的數量`)
-                        .setEmbedFooter(message.author.id);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                const item_exist = shop_data.items[item];
-                // let price = parseInt(args[3]) || item_exist?.price || shop_lowest_price[item];
-                let price = parseInt(given_price) || item_exist?.price;
-                if (!price || price < 1 || price >= 1000000000) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的價格`)
-                        .setEmbedFooter(message.author.id);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                if (price < shop_lowest_price[item]) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 價格低於最低價格`)
-                        .setDescription(`請至少販賣一件 \`${shop_lowest_price[item].toLocaleString()}$\``)
-                        .setEmbedFooter(message.author.id);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                const item_amount = inventory.get(item);
-                if (!item_amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你沒有這個物品`)
-                        .setEmbedFooter(message.author.id);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                if (item_amount < amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你沒有足夠的物品`)
-                        .setEmbedFooter(message.author.id);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                await inventory.subtract_item(item, amount);
-
-                if (item_exist) {
-                    item_exist.amount += amount;
-                    if (price) item_exist.price = price;
-                    shop_data.items[item] = item_exist;
-                } else {
-                    shop_data.items[item] = {
-                        name: item,
-                        amount,
-                        price,
+                    if (!
+                        Object.keys(name)
+                            .concat(Object.values(name))
+                            .includes(args[1])
+                    ) {
+                        return await redirect({ client, message, command: "help shop", mode });
                     };
-                };
 
-                ({ amount, price } = shop_data.items[item]);
+                    if (amount < 1) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的數量`)
+                            .setEmbedFooter(message.author.id);
 
-                await save_shop_data(userid, shop_data);
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
 
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 成功上架`)
-                    .setDescription(`你的店面狀態為: \`${status}\`，現在架上有 \`${amount.toLocaleString()}\` 個 \`${item_name}\`，售價為 \`${price.toLocaleString()}$\``)
-                    .setEmbedFooter(userid);
+                    const item_exist = shop_data.items[item];
+                    // let price = parseInt(args[3]) || item_exist?.price || shop_lowest_price[item];
+                    let price = parseInt(given_price) || item_exist?.price;
+                    if (!price || price < 1 || price >= 1000000000) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的價格`)
+                            .setEmbedFooter(message.author.id);
 
-                if (mode === 1) return { embeds: [embed] };
-                return await message.reply({ embeds: [embed] });
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (price < shop_lowest_price[item]) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 價格低於最低價格`)
+                            .setDescription(`請至少販賣一件 \`${shop_lowest_price[item].toLocaleString()}$\``)
+                            .setEmbedFooter(message.author.id);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    const item_amount = inventory.get(item);
+                    if (!item_amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你沒有這個物品`)
+                            .setEmbedFooter(message.author.id);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (item_amount < amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你沒有足夠的物品`)
+                            .setEmbedFooter(message.author.id);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    await inventory.subtract_item(item, amount);
+
+                    if (item_exist) {
+                        item_exist.amount += amount;
+                        if (price) item_exist.price = price;
+                        shop_data.items[item] = item_exist;
+                    } else {
+                        shop_data.items[item] = {
+                            name: item,
+                            amount,
+                            price,
+                        };
+                    };
+
+                    ({ amount, price } = shop_data.items[item]);
+
+                    await save_shop_data(userid, shop_data);
+
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 成功上架`)
+                        .setDescription(`你的店面狀態為: \`${status}\`，現在架上有 \`${amount.toLocaleString()}\` 個 \`${item_name}\`，售價為 \`${price.toLocaleString()}$\``)
+                        .setEmbedFooter(userid);
+
+                    if (mode === 1) return { embeds: [embed] };
+                    return await message.reply({ embeds: [embed] });
+                });
             }
 
             case "remove": {
-                const [inventory, shop_data] = await Promise.all([
-                    load_inventory(userid),
-                    load_shop_data(userid),
-                ]);
-                const item_id = args[1];
+                return await withShopLock(userid, async () => {
+                    const [inventory, shop_data] = await Promise.all([
+                        load_inventory(userid),
+                        load_shop_data(userid),
+                    ]);
+                    const item_id = args[1];
 
-                if (!item_id) {
+                    if (!item_id) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 請輸入要下架的物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (!item_exists(item_id)) {
+                        const emoji_cross = await get_emoji("crosS", client);
+
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 無效的物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    const item_name = get_name_of_id(item_id);
+
+                    const item_exist = shop_data.items[item_id];
+                    if (!item_exist) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的商店沒有這個物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    const remove_amount = args[2];
+                    const amount = parseInt(remove_amount) || item_exist.amount;
+
+                    if (amount < 1) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的數量`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (amount > item_exist.amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 商店沒有足夠的物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    await inventory.add_item(item_id, amount);
+
+                    item_exist.amount -= amount;
+                    if (item_exist.amount <= 0) {
+                        delete shop_data.items[item_id];
+                    } else {
+                        shop_data.items[item_id] = item_exist;
+                    };
+
+                    await save_shop_data(userid, shop_data);
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 請輸入要下架的物品`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 成功下架了 \`${amount.toLocaleString()}\` 個 ${item_name}`)
                         .setEmbedFooter(userid);
 
                     if (mode === 1) return { embeds: [embed] };
                     return await message.reply({ embeds: [embed] });
-                };
-
-                if (!item_exists(item_id)) {
-                    const emoji_cross = await get_emoji("crosS", client);
-
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 無效的物品`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                const item_name = get_name_of_id(item_id);
-
-                const item_exist = shop_data.items[item_id];
-                if (!item_exist) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的商店沒有這個物品`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                const remove_amount = args[2];
-                const amount = parseInt(remove_amount) || item_exist.amount;
-
-                if (amount < 1) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的數量`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                if (amount > item_exist.amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 商店沒有足夠的物品`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                await inventory.add_item(item_id, amount);
-
-                item_exist.amount -= amount;
-                if (item_exist.amount <= 0) {
-                    delete shop_data.items[item_id];
-                } else {
-                    shop_data.items[item_id] = item_exist;
-                };
-
-                await save_shop_data(userid, shop_data);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 成功下架了 \`${amount.toLocaleString()}\` 個 ${item_name}`)
-                    .setEmbedFooter(userid);
-
-                if (mode === 1) return { embeds: [embed] };
-                return await message.reply({ embeds: [embed] });
+                });
             }
 
             case "list": {
@@ -890,34 +896,38 @@ const rpg_commands = {
 
             case "open":
             case "on": {
-                const shop_data = await load_shop_data(userid);
+                return await withShopLock(userid, async () => {
+                    const shop_data = await load_shop_data(userid);
 
-                shop_data.status = true;
-                await save_shop_data(userid, shop_data);
+                    shop_data.status = true;
+                    await save_shop_data(userid, shop_data);
 
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 你的商店開始營業啦！`)
-                    .setEmbedFooter(userid);
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 你的商店開始營業啦！`)
+                        .setEmbedFooter(userid);
 
-                if (mode === 1) return { embeds: [embed] };
-                return await message.reply({ embeds: [embed] });
+                    if (mode === 1) return { embeds: [embed] };
+                    return await message.reply({ embeds: [embed] });
+                });
             }
 
             case "close":
             case "off": {
-                const shop_data = await load_shop_data(userid);
+                return await withShopLock(userid, async () => {
+                    const shop_data = await load_shop_data(userid);
 
-                shop_data.status = false;
-                await save_shop_data(userid, shop_data);
+                    shop_data.status = false;
+                    await save_shop_data(userid, shop_data);
 
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 你拉下了商店鐵捲門`)
-                    .setEmbedFooter(userid);
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 你拉下了商店鐵捲門`)
+                        .setEmbedFooter(userid);
 
-                if (mode === 1) return { embeds: [embed] };
-                return await message.reply({ embeds: [embed] });
+                    if (mode === 1) return { embeds: [embed] };
+                    return await message.reply({ embeds: [embed] });
+                });
             }
 
             case "status": {
@@ -935,13 +945,6 @@ const rpg_commands = {
             }
 
             case "edit": {
-                const [inventory, shop_data] = await Promise.all([
-                    load_inventory(userid),
-                    load_shop_data(userid),
-                ]);
-
-                const status = shop_data.status ? "營業中" : "打烊";
-
                 let [_, item_name, amount_str = null, price_str = null] = args;
                 item_name = get_name_of_id(item_name); // 物品名稱
                 const item = get_id_of_name(item_name); // 物品id
@@ -956,82 +959,103 @@ const rpg_commands = {
                     return await message.reply({ embeds: [embed] });
                 };
 
-                const item_exist = shop_data.items[item];
-
-                if (!item_exist) return await redirect({
+                // 未上架時改用 &shop add
+                // 要注意 shop add 也有withShopLock，所以不能在 Lock 裡面再執行有 lock 的指令，不然會造成死鎖
+                if (!(await load_shop_data(userid)).items?.[item]) return await redirect({
                     client,
                     message,
                     command: `shop add ${item} ${amount_str || 1} ${price_str || 1}`,
                     mode,
                 });
 
-                if (!amount_str) {
+                return await withShopLock(userid, async () => {
+                    const [inventory, shop_data] = await Promise.all([
+                        load_inventory(userid),
+                        load_shop_data(userid),
+                    ]);
+
+                    const status = shop_data.status ? "營業中" : "打烊";
+
+                    const item_exist = shop_data.items?.[item];
+
+                    if (!item_exist) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的商店沒有這個物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (!amount_str) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的數量`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (!price_str) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的價格`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    const amount = amount_str === "all"
+                        ? ((item_exist.amount || 0) + await get_number_of_items(item, userid)) || 1
+                        : parseInt(amount_str);
+                    const price = parseInt(price_str);
+
+                    const item_amount_needed = (amount - item_exist.amount);
+
+                    if (userHaveNotEnoughItems(inventory, item, item_amount_needed)) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你沒有足夠的物品`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    let shop_data_modified = false;
+
+                    if (amount) {
+                        await inventory.subtract_item(item, item_amount_needed);
+
+                        item_exist.amount = amount;
+
+                        shop_data_modified = true;
+                    };
+
+                    if (price) {
+                        item_exist.price = price;
+
+                        shop_data_modified = true;
+                    };
+
+                    if (shop_data_modified) {
+                        shop_data.items[item] = item_exist;
+                    };
+
+                    if (shop_data_modified) await save_shop_data(userid, shop_data);
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的數量`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_store} | 成功編輯`)
+                        .setDescription(`你的店面狀態為: \`${status}\`，現在架上有 \`${amount.toLocaleString()}\` 個 \`${item_name}\`，售價為 \`${price.toLocaleString()}$\``)
                         .setEmbedFooter(userid);
 
                     if (mode === 1) return { embeds: [embed] };
                     return await message.reply({ embeds: [embed] });
-                };
-
-                if (!price_str) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的價格`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                const amount = amount_str === "all"
-                    ? ((item_exist.amount || 0) + await get_number_of_items(item, userid)) || 1
-                    : parseInt(amount_str);
-                const price = parseInt(price_str);
-
-                const item_amount_needed = (amount - item_exist.amount);
-
-                if (userHaveNotEnoughItems(inventory, item, item_amount_needed)) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你沒有足夠的物品`)
-                        .setEmbedFooter(userid);
-
-                    if (mode === 1) return { embeds: [embed] };
-                    return await message.reply({ embeds: [embed] });
-                };
-
-                let shop_data_modified = false;
-
-                if (amount) {
-                    await inventory.subtract_item(item, item_amount_needed);
-
-                    item_exist.amount = amount;
-
-                    shop_data_modified = true;
-                };
-
-                if (price) {
-                    item_exist.price = price;
-
-                    shop_data_modified = true;
-                };
-
-                if (shop_data_modified) {
-                    shop_data.items[item] = item_exist;
-                };
-
-                if (shop_data_modified) await save_shop_data(userid, shop_data);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_store} | 成功編輯`)
-                    .setDescription(`你的店面狀態為: \`${status}\`，現在架上有 \`${amount.toLocaleString()}\` 個 \`${item_name}\`，售價為 \`${price.toLocaleString()}$\``)
-                    .setEmbedFooter(userid);
-
-                if (mode === 1) return { embeds: [embed] };
-                return await message.reply({ embeds: [embed] });
+                });
             }
 
             default: {
