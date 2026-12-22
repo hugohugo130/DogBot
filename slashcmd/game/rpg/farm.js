@@ -382,12 +382,10 @@ export const farmSlash = {
                     farm_data.farms.push(farm);
                 };
 
-                if (need_hunger) rpg_data.hunger -= need_hunger;
-
-
                 await Promise.all([
                     inventory.subtract_item(hoe, amount),
                     save_farm_data(userId, farm_data),
+                    need_hunger ? rpg_data.subtract_hunger(need_hunger) : null,
                 ]);
 
                 const success_embed = new EmbedBuilder()
