@@ -88,11 +88,11 @@ export const WingdingsSlash: Slash = {
 
         const text = options.getString("text", true);
         const mode = options.getString("mode", true) as Mode;
-        const func = mode === "from_wingdings"
-            ? fromWingdings
-            : toWingdings;
 
-        const translated = func(text);
+        const translated = mode === "from_wingdings"
+            ? fromWingdings(text)
+            : toWingdings(text, true);
+
         const border = (
             member instanceof GuildMember
             && member.presence?.clientStatus?.mobile
@@ -100,31 +100,27 @@ export const WingdingsSlash: Slash = {
             ? "`"
             : "```";
 
-        let content = `
+        const content = `
 原文字：
 ${border}${text}${border}
 翻譯結果：
+${border}${translated}${border}
+${containsChinese(text) ? "-# Wingdings不支援中文，只有數字、英文字母 和符號" : ""}
 `.trim();
-        const files: AttachmentBuilder[] = [];
 
-        if (text.length > 500) {
+        if (content.length > 2000) {
             const attachment = new AttachmentBuilder(
-                Buffer.from(text, "utf-8"),
+                Buffer.from(content, "utf-8"),
                 { name: "message.txt" },
             );
 
-            files.push(attachment);
-        } else {
-            content += `\n${border}${translated}${border}`;
-        };
+            await interaction.reply({ files: [attachment] });
 
-        if (containsChinese(text)) {
-            content += "\n-# Wingdings不支援中文，只有數字、英文字母 和符號";
+            return;
         };
 
         await interaction.reply({
             content,
-            files,
         });
     },
 };
