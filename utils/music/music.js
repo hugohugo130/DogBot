@@ -639,8 +639,8 @@ class MusicQueue {
      * @param {number | null} [insert_at] - 要插入的位置(索引)，預設在結尾
      */
     addTrack(track, insert_at = null) {
-        if (insert_at) {
-            this.tracks.splice(insert_at, 0, track);
+        if (insert_at !== null && insert_at !== undefined) {
+            this.tracks.splice(Math.max(0, insert_at), 0, track);
         } else {
             this.tracks.push(track);
         };
