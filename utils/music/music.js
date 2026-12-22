@@ -369,6 +369,9 @@ class MusicTrack {
 };
 
 class MusicQueue {
+    /** @type {WeakSet<object>} 連線物件已註冊過 handler 的集合，避免重複註冊 */
+    #handledConnections = new WeakSet();
+
     /**
      * @param {string} guildID - 伺服器ID
      * @param {DogClient | null} [client] - Discord Client
@@ -472,7 +475,7 @@ class MusicQueue {
                             adapterCreator: this.voiceChannel.guild.voiceAdapterCreator
                         });
 
-                        this.connection = voiceConnection;
+                        this.setConnection(voiceConnection);
                         this.subscribe();
                     } else {
                         if (this.textChannel?.send) {
@@ -750,7 +753,7 @@ class MusicQueue {
                         adapterCreator: this.guild.voiceAdapterCreator,
                     });
 
-                this.connection = connection;
+                this.setConnection(connection);
             };
 
             if (this.play_lock) {
@@ -954,40 +957,42 @@ class MusicQueue {
      * @returns {void}
      */
     setConnection(connection) {
-        const oldConncetion = this.connection;
-        if (oldConncetion !== connection) {
-            this.#safeDestroyConnection(oldConncetion);
-        };
+        if (!connection || connection.state.status === VoiceConnectionStatus.Destroyed) return;
+        if (connection === this.connection) return;
 
+        const oldConnection = this.connection;
+
+        this.#safeDestroyConnection(oldConnection);
         this.connection = connection;
+
+        if (this.#handledConnections.has(connection)) return;
+
         if (DEBUG) {
-            this.connection.on('stateChange', (o, n) => {
-                logger.debug(`[${connection.joinConfig.guildId}] Connection stage change: ${o.status} -> ${n.status}`);
+            connection.on('stateChange', (o, n) => {
+                logger.debug(`[${this.guildID}] Connection stage change: ${o.status} -> ${n.status}`);
             });
         };
 
-        this.connection.on(VoiceConnectionStatus.Disconnected, async () => {
-            const conn = this.connection;
-            const vchannel = this.voiceChannel;
-            const guild = this.guild ?? await this.#fetchGuild();
-
-            if (
-                !vchannel
-                || !conn
-                || conn.state.status === VoiceConnectionStatus.Destroyed
-            ) return;
+        connection.on(VoiceConnectionStatus.Disconnected, async () => {
+            // 僅處理仍為目前連線、且未被銷毀的連線事件
+            if (this.connection !== connection || !this.voiceChannel) return;
+            if (connection.state.status === VoiceConnectionStatus.Destroyed) return;
 
             try {
                 // 網絡波動？10秒逾時
+                const timeout = 10_000;
                 await Promise.race([
-                    entersState(conn, VoiceConnectionStatus.Signalling, 10_000),
-                    entersState(conn, VoiceConnectionStatus.Connecting, 10_000),
+                    entersState(connection, VoiceConnectionStatus.Signalling, timeout),
+                    entersState(connection, VoiceConnectionStatus.Connecting, timeout),
                 ]);
+
+                // 重新連線，不介入
+                return;
             } catch {
                 if (await isOnline()) {
                     // 網絡正常，所以是正常退出語音
-                    this.#safeDestroyConnection(conn);
-                    this.connection = null;
+                    this.#safeDestroyConnection(connection);
+                    if (this.connection === connection) this.connection = null;
                     return;
                 };
 
@@ -995,13 +1000,28 @@ class MusicQueue {
                 // 是真的網絡連線問題
                 // 等待上線
                 await waitForOnline();
-                this.debug("網絡連線已恢復，重新連線");
 
+                // 等待期間連線或語音頻道可能已變更
+                if (this.connection !== connection || !this.voiceChannel) return;
+
+                let guild;
+                try {
+                    guild = this.guild ?? await this.#fetchGuild();
+                } catch {
+                    this.#safeDestroyConnection(connection);
+                    // 如果destroy的是 this.connection, 就把 this.connection 也設為 null
+                    if (this.connection === connection) this.connection = null;
+                    return;
+                };
+
+                this.debug("網絡連線已恢復，重新連線");
                 // 重新創建一個新的Connection
-                this.setConnection(joinVoiceChannel(VCJoinConfig(vchannel, guild)));
+                this.setConnection(joinVoiceChannel(VCJoinConfig(this.voiceChannel, guild)));
                 this.debug("重新連線成功");
             };
         });
+
+        this.#handledConnections.add(connection);
     };
 
     /**
