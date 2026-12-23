@@ -83,6 +83,7 @@ export class ScheduleRunner {
     schedules: Map<string, Schedule>;    // name -> meta (Schedule)
     timers: Map<string, NodeJS.Timeout>; // name -> timer (NodeJS.Timeout)
     running: Set<string>;
+    activeRuns: Set<Promise<unknown>>;
     stopped: boolean;
 
     constructor(client: DogClient) {
@@ -90,6 +91,7 @@ export class ScheduleRunner {
         this.schedules = new Map();
         this.timers = new Map();
         this.running = new Set();
+        this.activeRuns = new Set();
         this.stopped = false;
     };
 
@@ -147,7 +149,10 @@ export class ScheduleRunner {
     async stopAndWait(graceMs = 5000) {
         this.stop();
         const deadline = Date.now() + graceMs;
-        while (this.running.size > 0 && Date.now() < deadline) await asleep(50);
+        while ((
+            this.running.size > 0
+            || this.activeRuns.size > 0
+        ) && Date.now() < deadline) await asleep(50);
     };
 
     status() {
@@ -171,25 +176,32 @@ export class ScheduleRunner {
     };
 
     async #tick(meta: Schedule) {
-        if (this.stopped) return;
+        if (this.stopped || this.running.has(meta.name)) return;
 
         const runStart = Date.now();
         this.running.add(meta.name);
         meta.runCount++;
 
         let timeoutHandle: NodeJS.Timeout | undefined;
+        const run = Promise.resolve().then(() => meta.execute(this.client));
+        this.activeRuns.add(run);
         try {
-            const run = Promise.resolve().then(() => meta.execute(this.client));
             if (meta.timeout) {
-                await Promise.race([
-                    run,
-                    new Promise((_, rej) => {
-                        timeoutHandle = setTimeout(
-                            () => rej(new Error(`執行超時 (${meta.timeout}ms)`)),
-                            meta.timeout,
-                        );
-                    }),
-                ]);
+                try {
+                    await Promise.race([
+                        run,
+                        new Promise((_, rej) => {
+                            timeoutHandle = setTimeout(
+                                () => rej(new Error(`執行超時 (${meta.timeout}ms)`)),
+                                meta.timeout,
+                            );
+                        }),
+                    ]);
+                } catch (err) {
+                    // 逾時無法取消底層任務：等其實際結束再清理 / 排下次，避免重疊執行。
+                    await run.catch(() => { });
+                    throw err;
+                };
             } else {
                 await run;
             };
@@ -203,6 +215,7 @@ export class ScheduleRunner {
             if (timeoutHandle) clearTimeout(timeoutHandle);
             meta.lastRunAt = Date.now();
             meta.lastDurationMs = Date.now() - runStart;
+            this.activeRuns.delete(run);
             this.running.delete(meta.name);
         };
 
@@ -220,7 +233,8 @@ export async function run_schedule(
     const dir = options.dir ?? scheduleFolder;
 
     if (global.scheduleRunner) {
-        await global.scheduleRunner.stopAndWait();
+        // 換 runner 前必須等舊任務實際結束，否則新舊排程會重疊執行。
+        await global.scheduleRunner.stopAndWait(Infinity);
     };
 
     const files = await discoverScheduleFiles(dir);
