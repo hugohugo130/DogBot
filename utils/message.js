@@ -68,7 +68,7 @@ async function mentions_users(message, idOnly = false) {
         async (userid) => {
             const user = isDigit(userid)
                 ? await get_user(userid)
-                : await get_user_by_username(userid);
+                : await get_user_by_username(userid, message.guild, undefined);
 
             return user?.id ?
                 [

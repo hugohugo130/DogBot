@@ -82,12 +82,38 @@ export async function get_user(
 /** Get user by its username */
 export async function get_user_by_username(
     username: string,
+    guild: Guild | null = null,
     client: DogClient | null = global._client,
 ): Promise<User | null> {
     try {
         if (!client) client = await wait_for_client();
 
-        return client.users.cache.find(u => u.username === username) ?? null;
+        const normalized = username.toLowerCase();
+
+        const cachedUser = client.users.cache.find(u => u.username.toLowerCase() === normalized);
+        if (cachedUser) return cachedUser;
+
+        if (guild) {
+            const cachedMember = guild.members.cache.find(m => m.user.username.toLowerCase() === normalized);
+            if (cachedMember) return cachedMember.user;
+
+            try {
+                const results = await guild.members.search({ query: username, limit: 5 });
+                const found = results.find(m => m.user.username.toLowerCase() === normalized);
+                if (found) return found.user;
+            } catch {
+                // 退回到 null
+            };
+
+            return null;
+        };
+
+        for (const g of client.guilds.cache.values()) {
+            const member = g.members.cache.find(m => m.user.username.toLowerCase() === normalized);
+            if (member) return member.user;
+        };
+
+        return null;
     } catch {
         return null;
     };
