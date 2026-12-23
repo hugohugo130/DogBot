@@ -1014,9 +1014,40 @@ const rpg_commands = {
                         : parseInt(amount_str);
                     const price = parseInt(price_str);
 
-                    const item_amount_needed = (amount - item_exist.amount);
+                    if (!Number.isSafeInteger(amount) || amount < 1) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的數量`)
+                            .setEmbedFooter(userid);
 
-                    if (userHaveNotEnoughItems(inventory, item, item_amount_needed)) {
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (!Number.isSafeInteger(price) || price < 1 || price >= 1000000000) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的價格`)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    if (typeof shop_lowest_price[item] === "number" && price < shop_lowest_price[item]) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 價格低於最低價格`)
+                            .setDescription(`請至少販賣一件 \`${shop_lowest_price[item].toLocaleString()}$\``)
+                            .setEmbedFooter(userid);
+
+                        if (mode === 1) return { embeds: [embed] };
+                        return await message.reply({ embeds: [embed] });
+                    };
+
+                    const item_amount_needed = amount - item_exist.amount;
+
+                    if (item_amount_needed > 0 && userHaveNotEnoughItems(inventory, item, item_amount_needed)) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 你沒有足夠的物品`)
@@ -1026,27 +1057,16 @@ const rpg_commands = {
                         return await message.reply({ embeds: [embed] });
                     };
 
-                    let shop_data_modified = false;
-
-                    if (amount) {
+                    if (item_amount_needed > 0) {
                         await inventory.subtract_item(item, item_amount_needed);
-
-                        item_exist.amount = amount;
-
-                        shop_data_modified = true;
+                    } else if (item_amount_needed < 0) {
+                        await inventory.add_item(item, -item_amount_needed);
                     };
 
-                    if (price) {
-                        item_exist.price = price;
-
-                        shop_data_modified = true;
-                    };
-
-                    if (shop_data_modified) {
-                        shop_data.items[item] = item_exist;
-                    };
-
-                    if (shop_data_modified) await save_shop_data(userid, shop_data);
+                    item_exist.amount = amount;
+                    item_exist.price = price;
+                    shop_data.items[item] = item_exist;
+                    await save_shop_data(userid, shop_data);
 
                     const embed = new EmbedBuilder()
                         .setColor(embed_default_color)
