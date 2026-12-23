@@ -101,7 +101,8 @@ import {
     load_user_privacy,
     set_count,
     get_count,
-    set_cooldown,
+    try_claim_cooldown,
+    increment_count,
     getAutoEatOrder,
     load_partner,
     set_partner_feed_time,
@@ -3024,23 +3025,23 @@ async function rpg_handler({ client, message, bypass_rpg_check = false, bypass_b
     };
 
     if (isRPGCooldownKey(command)) {
-        const [fetched_current_count, { is_finished, remaining_time }] = await Promise.all([
-            get_count(command, userid),
-            is_cooldown_finished(command, userid),
-        ]);
+        const current_count = await get_count(command, userid) ?? 0;
 
-        const current_count = fetched_current_count ?? 0;
+        const cooldown_seconds_raw = safeCalculate(rpg_cooldown[command].replace("{c}", String(current_count)));
+        const cooldown_seconds = typeof cooldown_seconds_raw === "number" && Number.isFinite(cooldown_seconds_raw) && cooldown_seconds_raw > 0
+            ? cooldown_seconds_raw
+            : 0;
 
-        // 冷卻
-        if (!is_finished) {
+        // 原子佔用冷卻：平行請求只有一個能成功，其餘視為冷卻中
+        if (!(await try_claim_cooldown(userid, command, cooldown_seconds))) {
+            const { remaining_time } = await is_cooldown_finished(command, userid);
             if (mode === 1) return { embeds: [await get_cooldown_embed(remaining_time, action, current_count, null, client)] };
             return await message.reply({ embeds: [await get_cooldown_embed(remaining_time, action, current_count, null, client)] });
         };
 
         await Promise.all([
-            set_count(userid, command, current_count + 1), // 增加計數
-            set_cooldown(userid, command, new Date()),     // 設定 &command 的最後執行時間 (即cooldowns)
-            rpg_data.subtract_hunger(1),                   // 扣除一點體力值
+            increment_count(userid, command), // 增加計數
+            rpg_data.subtract_hunger(1),      // 扣除一點體力值
         ]);
     };
 
@@ -3204,7 +3205,7 @@ export async function execute(client, message) {
             cmdName = cmdName.replace(pref, "");
         };
 
-        if (rpg_commands[command]) {
+        if (rpg_commands[cmdName]) {
             handler_key = `${userId}|${cmdName}`;
             client.lock.rpg_handler.add(handler_key);
         };

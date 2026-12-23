@@ -583,6 +583,33 @@ export async function set_cooldown(userid: string, cooldown_key: string, last_ru
     );
 };
 
+/**
+ * 原子佔用冷卻：僅在沒有記錄或冷卻已過期時才寫入新的 last_run_at。
+ * 平行請求中只有一個能成功佔用，其餘回傳 false。
+ */
+export async function try_claim_cooldown(userid: string, cooldown_key: string, cooldown_seconds: number): Promise<boolean> {
+    if (!Number.isFinite(cooldown_seconds) || cooldown_seconds < 0) return false;
+
+    const table_name = "rpg_cooldowns" as const satisfies typeof TABLES[number];
+
+    const command = `
+        INSERT INTO ${table_name} (user_id, cooldown_key, last_run_at)
+        VALUES ($1::bigint, $2::text, now())
+        ON CONFLICT (user_id, cooldown_key)
+        DO UPDATE SET last_run_at = EXCLUDED.last_run_at
+        WHERE ${table_name}.last_run_at <= now() - interval '1 second' * $3::bigint
+        RETURNING last_run_at
+    `;
+
+    const pool = getPool();
+    const { rows } = await pool.query(
+        command,
+        [userid, cooldown_key, Math.floor(cooldown_seconds)],
+    ) as { rows: unknown[] };
+
+    return rows.length > 0;
+};
+
 // #endregion [rpg_cooldowns]
 
 // #region [rpg_user_counts]
@@ -622,6 +649,29 @@ export async function set_count(userid: string, count_key: string, count: number
         command,
         [userid, count_key, count],
     );
+};
+
+/**
+ * 原子增加計數，成功時回傳增加後的值。
+ */
+export async function increment_count(userid: string, count_key: string): Promise<number> {
+    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+
+    const command = `
+        INSERT INTO ${table_name} (user_id, count_key, count_value)
+        VALUES ($1::bigint, $2::text, 1)
+        ON CONFLICT (user_id, count_key)
+        DO UPDATE SET count_value = ${table_name}.count_value + 1
+        RETURNING count_value
+    `;
+
+    const pool = getPool();
+    const { rows } = await pool.query(
+        command,
+        [userid, count_key],
+    ) as { rows: { count_value: number }[] };
+
+    return rows[0]?.count_value ?? 0;
 };
 
 /**
