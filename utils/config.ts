@@ -213,7 +213,6 @@ const bake_data_file = join(database_folder, "bake_db.json");
 const smelt_data_file = join(database_folder, "smelt_db.json");
 const dvoice_data_file = join(database_folder, "dvoice_db.json");
 const music_status_file = join(database_folder, "music.json")
-const auto_register_cmd_file = `${cwd()}/auto_register.cmd.data`;
 
 // Logger
 const backend_channel_id = "1430868819206864978";
@@ -630,7 +629,6 @@ export {
     adminIDs,
 
     enable_auto_register_cmd,
-    auto_register_cmd_file,
 
     rpg_lvlUp_per,
     setJobDelay,

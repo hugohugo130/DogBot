@@ -2,15 +2,16 @@ import path from "path";
 import crypto from "crypto";
 
 import {
-    exists,
     readFile,
     readdir,
-    writeFile,
 } from "./file.js";
 import {
     enable_auto_register_cmd,
-    auto_register_cmd_file,
 } from "./config.ts";
+import {
+    verify_fingerprint,
+    commit_fingerprint,
+} from "./fingerprint.ts";
 
 const extensions = [".ts", ".js"];
 const DEBUG = false;
@@ -78,17 +79,13 @@ async function compute_hash() {
 export async function should_register_cmd() {
     if (!enable_auto_register_cmd) return false;
 
-    if (await (exists(auto_register_cmd_file))) {
-        const old_hash = String(await readFile(auto_register_cmd_file)).trim();
-        const new_hash = await compute_hash();
+    const new_hash = await compute_hash();
 
-        if (DEBUG) console.debug(`old_hash(${old_hash}) !== new_hash(${new_hash}): ${old_hash !== new_hash}`);
+    if (await verify_fingerprint("auto_register", new_hash)) return false;
 
-        return old_hash !== new_hash;
-    } else {
-        // 文件不存在時，需要註冊
-        return true;
-    };
+    if (DEBUG) console.debug("should_register_cmd: fingerprint mismatch, registration required");
+
+    return true;
 };
 
 /**
@@ -97,7 +94,5 @@ export async function should_register_cmd() {
  */
 export async function update_cmd_hash() {
     const hash = await compute_hash();
-    await writeFile(auto_register_cmd_file, hash);
-
-    if (DEBUG) console.debug(`已更新 hash 文件: ${hash}`);
+    await commit_fingerprint("auto_register", hash);
 };
