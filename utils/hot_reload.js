@@ -30,7 +30,7 @@ async function hot_reload_cogs({ quiet = false, client = global._client } = {}) 
     };
     client.eventListeners.clear();
 
-    return await load_cogs(client, quiet);
+    return await load_cogs(client, quiet, true);
 };
 
 export {

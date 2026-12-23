@@ -86,7 +86,7 @@ async function load_cog(
     return 1;
 };
 
-export async function load_cogs(client: DogClient, quiet: boolean = false): Promise<number> {
+export async function load_cogs(client: DogClient, quiet: boolean = false, forceReload: boolean = false): Promise<number> {
     try {
         const items = await readdir(cogsFolder, {
             recursive: true,
@@ -106,7 +106,10 @@ export async function load_cogs(client: DogClient, quiet: boolean = false): Prom
             if (!stat.isFile()) continue;
 
             try {
-                const cog = await import(pathToFileURL(itemPath).href);
+                const cogUrl = pathToFileURL(itemPath).href;
+                const cog = await import(forceReload
+                    ? `${cogUrl}?update=${Date.now()}-${Math.random().toString(36).slice(2)}`
+                    : cogUrl);
                 const success = await load_cog(client, cog, itemPath);
                 if (!success) continue;
 
