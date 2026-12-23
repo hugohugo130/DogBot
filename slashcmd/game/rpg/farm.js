@@ -20,6 +20,7 @@ import {
 import {
     load_farm_data,
     save_farm_data,
+    withLock,
 } from "../../../utils/file.js";
 import {
     load_inventory,
@@ -296,124 +297,136 @@ export const farmSlash = {
 
         const cooldown_key = `farm_water`;
 
-        const rpg_data = await load_rpg_data(userId);
-        const [farm_data, inventory, [wrongJobEmbed, row]] = await Promise.all([
-            load_farm_data(userId),
-            load_inventory(userId),
-            wrong_job_embed(rpg_data, "/farm", userId, interaction, client),
-        ]);
+        return await withLock("farm", userId, async () => {
+            const rpg_data = await load_rpg_data(userId);
+            const [farm_data, inventory, [wrongJobEmbed, row]] = await Promise.all([
+                load_farm_data(userId),
+                load_inventory(userId),
+                wrong_job_embed(rpg_data, "/farm", userId, interaction, client),
+            ]);
 
-        if (wrongJobEmbed) return await interaction.reply({ embeds: [wrongJobEmbed], components: row ? [row] : [], flags: MessageFlags.Ephemeral });
+            if (wrongJobEmbed) return await interaction.reply({ embeds: [wrongJobEmbed], components: row ? [row] : [], flags: MessageFlags.Ephemeral });
 
-        const [
-            emoji_farmer,
-            emoji_cross,
-            emoji_check,
-        ] = await get_emojis([
-            "farmer",
-            "crosS",
-            "check",
-        ], client);
+            const [
+                emoji_farmer,
+                emoji_cross,
+                emoji_check,
+            ] = await get_emojis([
+                "farmer",
+                "crosS",
+                "check",
+            ], client);
 
-        switch (subcommand) {
-            case "plant": {
-                const amount = interaction.options.getInteger("amount") ?? 1;
-                const hoe = interaction.options.getString("hoe", true);
+            switch (subcommand) {
+                case "plant": {
+                    const amount = interaction.options.getInteger("amount") ?? 1;
+                    const hoe = interaction.options.getString("hoe", true);
 
-                const iron_hoe = hoe === get_id_of_name("鐵鋤", "iron_hoe");
-                const need_hunger = iron_hoe ? 5 * amount : 0;
-                const insert_amount = amount;
-                const hoe_amount = iron_hoe ? 10 : 4;
+                    const iron_hoe = hoe === get_id_of_name("鐵鋤", "iron_hoe");
+                    const need_hunger = iron_hoe ? 5 * amount : 0;
+                    const insert_amount = amount;
+                    const hoe_amount = iron_hoe ? 10 : 4;
 
-                const duration_deduction = farm_data.lvl * 10;
-                const duration = 20 * 60 - duration_deduction;
-                const least_duration = 2 * 60
-                const endsAt = DateNowSecond() + Math.max(least_duration, duration);
+                    const duration_deduction = farm_data.lvl * 10;
+                    const duration = 20 * 60 - duration_deduction;
+                    const least_duration = 2 * 60
+                    const endsAt = DateNowSecond() + Math.max(least_duration, duration);
 
-                if ((farm_data.farms.length + insert_amount) > farm_slots) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 最多只能同時使用四把鋤頭`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (rpg_data.hunger < need_hunger) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的體力不足了`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!item_exists(hoe)) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 無效的鋤頭ID`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (userHaveNotEnoughItems(inventory, hoe, amount)) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你沒有足夠的鋤頭`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                await interaction.deferReply();
-
-                if (!farm_data.farms) farm_data.farms = [];
-
-                // loop {insert_amount} times
-                for (let i = 0; i < insert_amount; i++) {
-                    const farm = {
-                        amount: hoe_amount,
-                        hoe,
-                        start: DateNowSecond(),
-                        endsAt,
-                    };
-
-                    farm_data.farms.push(farm);
-                };
-
-                await Promise.all([
-                    inventory.subtract_item(hoe, amount),
-                    save_farm_data(userId, farm_data),
-                    need_hunger ? rpg_data.subtract_hunger(need_hunger) : null,
-                ]);
-
-                const success_embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_check} | 成功使用了 ${amount} 個${iron_hoe ? "鐵鋤" : "木鋤"}`)
-                    .setDescription(`消耗 ${need_hunger} 點體力`)
-                    .setEmbedFooter(interaction, { text: "", rpg_data });
-
-                return await interaction.editReply({ embeds: [success_embed] });
-            }
-
-            case "info": {
-                await interaction.deferReply();
-                const [embed, row] = await get_farm_info_embed(user, interaction, client);
-
-                return await interaction.editReply({ embeds: [embed], components: [row] });
-            }
-
-            case "get": {
-                if (farm_data.farms.length === 0) {
-                    if (farm_data.waterAt) {
+                    if ((farm_data.farms.length + insert_amount) > farm_slots) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
-                            .setTitle(`${emoji_cross} | 你還沒有農田`)
+                            .setTitle(`${emoji_cross} | 最多只能同時使用四把鋤頭`)
                             .setEmbedFooter(interaction);
 
                         return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                    } else {
+                    };
+
+                    if (rpg_data.hunger < need_hunger) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的體力不足了`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (!item_exists(hoe)) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 無效的鋤頭ID`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (userHaveNotEnoughItems(inventory, hoe, amount)) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你沒有足夠的鋤頭`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    await interaction.deferReply();
+
+                    if (!farm_data.farms) farm_data.farms = [];
+
+                    // loop {insert_amount} times
+                    for (let i = 0; i < insert_amount; i++) {
+                        const farm = {
+                            amount: hoe_amount,
+                            hoe,
+                            start: DateNowSecond(),
+                            endsAt,
+                        };
+
+                        farm_data.farms.push(farm);
+                    };
+
+                    await Promise.all([
+                        inventory.subtract_item(hoe, amount),
+                        save_farm_data(userId, farm_data),
+                        need_hunger ? rpg_data.subtract_hunger(need_hunger) : null,
+                    ]);
+
+                    const success_embed = new EmbedBuilder()
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_check} | 成功使用了 ${amount} 個${iron_hoe ? "鐵鋤" : "木鋤"}`)
+                        .setDescription(`消耗 ${need_hunger} 點體力`)
+                        .setEmbedFooter(interaction, { text: "", rpg_data });
+
+                    return await interaction.editReply({ embeds: [success_embed] });
+                }
+
+                case "info": {
+                    await interaction.deferReply();
+                    const [embed, row] = await get_farm_info_embed(user, interaction, client);
+
+                    return await interaction.editReply({ embeds: [embed], components: [row] });
+                }
+
+                case "get": {
+                    if (farm_data.farms.length === 0) {
+                        if (farm_data.waterAt) {
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 你還沒有農田`)
+                                .setEmbedFooter(interaction);
+
+                            return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        } else {
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 你的農田沒有正在種植的田地`)
+                                .setEmbedFooter(interaction);
+
+                            return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        };
+                    };
+
+                    const completed_farms = farm_data.farms.filter(farm => DateNowSecond() >= farm.endsAt);
+                    if (completed_farms.length === 0) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 你的農田沒有正在種植的田地`)
@@ -421,95 +434,85 @@ export const farmSlash = {
 
                         return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
-                };
 
-                const completed_farms = farm_data.farms.filter(farm => DateNowSecond() >= farm.endsAt);
-                if (completed_farms.length === 0) {
+                    await interaction.deferReply();
+
+                    const farmlands = completed_farms.map(farm => {
+                        return farm.amount;
+                    }).reduce((pre, cur) => pre + cur, 0);
+
+                    const items = get_harvest_items(farmlands)
+                        .entries()
+                        .toArray();
+
+                    const items_str = items
+                        .map(([item, amount]) => `${amount} 個${get_name_of_id(item)}`)
+                        .join("、");
+
+                    farm_data.farms = farm_data.farms.filter(farm => !completed_farms.includes(farm));
+                    await Promise.all([
+                        ...items
+                            .map(([item, amount]) => inventory.add_item(item, amount)),
+                        save_farm_data(userId, farm_data),]
+                    );
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的農田沒有正在種植的田地`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_farmer} | 成功採收了 ${farmlands} 格田地`)
+                        .setDescription(`你獲得了 ${items_str}`)
                         .setEmbedFooter(interaction);
 
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
+                    return await interaction.editReply({ embeds: [embed] });
+                }
 
-                await interaction.deferReply();
+                case "water": {
+                    const { is_finished, endsAts } = await is_cooldown_finished(cooldown_key, userId);
 
-                const farmlands = completed_farms.map(farm => {
-                    return farm.amount;
-                }).reduce((pre, cur) => pre + cur, 0);
+                    if (!is_finished) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你已經澆過水了`)
+                            .setDescription(`請在 <t:${endsAts}:R> 再繼續澆水`)
+                            .setEmbedFooter(interaction);
 
-                const items = get_harvest_items(farmlands)
-                    .entries()
-                    .toArray();
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
 
-                const items_str = items
-                    .map(([item, amount]) => `${amount} 個${get_name_of_id(item)}`)
-                    .join("、");
+                    if (!farm_data.waterAt && farm_data.farms.length === 0) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的農田還沒有任何作物`)
+                            .setEmbedFooter(interaction);
 
-                farm_data.farms = farm_data.farms.filter(farm => !completed_farms.includes(farm));
-                await Promise.all([
-                    ...items
-                        .map(([item, amount]) => inventory.add_item(item, amount)),
-                    save_farm_data(userId, farm_data),]
-                );
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
 
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_farmer} | 成功採收了 ${farmlands} 格田地`)
-                    .setDescription(`你獲得了 ${items_str}`)
-                    .setEmbedFooter(interaction);
+                    await interaction.deferReply();
 
-                return await interaction.editReply({ embeds: [embed] });
-            }
+                    const get_exp = randint(50, 74);
+                    farm_data.exp += get_exp;
+                    if (farm_data.exp >= rpg_lvlUp_per) {
+                        const lvlUp = Math.floor(farm_data.exp / rpg_lvlUp_per);
+                        farm_data.lvl += lvlUp;
+                        farm_data.exp -= rpg_lvlUp_per * lvlUp;
+                    };
 
-            case "water": {
-                const { is_finished, endsAts } = await is_cooldown_finished(cooldown_key, userId);
+                    farm_data.waterAt = DateNowSecond();
 
-                if (!is_finished) {
+                    await Promise.all([
+                        set_cooldown(userId, cooldown_key, new Date()),
+                        save_farm_data(userId, farm_data),
+                    ]);
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你已經澆過水了`)
-                        .setDescription(`請在 <t:${endsAts}:R> 再繼續澆水`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_farmer} | 成功幫你的農田澆水`)
+                        .setDescription(`你獲得了 \`${get_exp}\` 點經驗值`)
                         .setEmbedFooter(interaction);
 
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!farm_data.waterAt && farm_data.farms.length === 0) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的農田還沒有任何作物`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                await interaction.deferReply();
-
-                const get_exp = randint(50, 74);
-                farm_data.exp += get_exp;
-                if (farm_data.exp >= rpg_lvlUp_per) {
-                    const lvlUp = Math.floor(farm_data.exp / rpg_lvlUp_per);
-                    farm_data.lvl += lvlUp;
-                    farm_data.exp -= rpg_lvlUp_per * lvlUp;
-                };
-
-                farm_data.waterAt = DateNowSecond();
-
-                await Promise.all([
-                    set_cooldown(userId, cooldown_key, new Date()),
-                    save_farm_data(userId, farm_data),
-                ]);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_farmer} | 成功幫你的農田澆水`)
-                    .setDescription(`你獲得了 \`${get_exp}\` 點經驗值`)
-                    .setEmbedFooter(interaction);
-
-                return await interaction.editReply({ embeds: [embed] });
-            }
-        };
+                    return await interaction.editReply({ embeds: [embed] });
+                }
+            };
+        });
     },
 };

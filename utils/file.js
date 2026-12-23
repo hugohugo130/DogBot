@@ -618,7 +618,7 @@ const shopLocks = new Map();
  */
 async function withShopLock(userid, fn) {
     const previous = shopLocks.get(userid) ?? Promise.resolve();
-    let release = () => {};
+    let release = () => { };
     /** @type {Promise<void>} */
     const current = new Promise((resolve) => { release = () => { resolve(); }; });
     shopLocks.set(userid, current);
@@ -632,6 +632,36 @@ async function withShopLock(userid, fn) {
     };
 };
 
+const locks = new Map();
+
+/**
+ * Serialize load-modify-save operations for a single user within a category.
+ * Categories (e.g. "farm", "bake", "smelt") are independent: requests for
+ * different categories or different users never block each other.
+ * Callers must hold this lock across the whole load -> validate -> mutate -> save sequence.
+ * @template T
+ * @param {string} category
+ * @param {string} userid
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+async function withLock(category, userid, fn) {
+    const key = `${category}:${userid}`;
+    const previous = locks.get(key) ?? Promise.resolve();
+    let release = () => { };
+    /** @type {Promise<void>} */
+    const current = new Promise((resolve) => { release = () => { resolve(); }; });
+    locks.set(key, current);
+
+    await previous;
+    try {
+        return await fn();
+    } finally {
+        release();
+        if (locks.get(key) === current) locks.delete(key);
+    };
+};
+
 /**
  * @param {object} data
  */
@@ -641,7 +671,7 @@ async function writeShopFile(data) {
         await fsp.writeFile(tempPath, stringify(data));
         await fsp.rename(tempPath, rpg_shop_file);
     } catch (err) {
-        await fsp.rm(tempPath, { force: true }).catch(() => {});
+        await fsp.rm(tempPath, { force: true }).catch(() => { });
         throw err;
     };
 };
@@ -879,6 +909,7 @@ export {
     save_bake_data,
     load_smelt_data,
     save_smelt_data,
+    withLock,
 
     // dvoice
     loadDvoiceData,

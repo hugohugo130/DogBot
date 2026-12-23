@@ -52,6 +52,7 @@ import {
     save_bake_data,
     load_smelt_data,
     save_smelt_data,
+    withLock,
 } from "../../utils/file.js";
 import {
     job_delay_embed,
@@ -1482,224 +1483,226 @@ export async function execute(client, int) {
                 });
             }
             case "oven_bake": {
-                const [emoji_cross, ___] = await Promise.all([
-                    get_emoji("crosS", client),
-                    interaction.deferUpdate(),
-                ]);
+                return await withLock("bake", user.id, async () => {
+                    const [emoji_cross, ___] = await Promise.all([
+                        get_emoji("crosS", client),
+                        interaction.deferUpdate(),
+                    ]);
 
-                const [session_id] = otherCustomIDs;;
+                    const [session_id] = otherCustomIDs;;
 
-                // 從全域變數中取得 oven_bake 資料
-                const oven_bake = client.oven_sessions.get(session_id);
-                if (!oven_bake) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 烘烤會話已過期`)
-                        .setDescription(`請重新執行烘烤指令`)
-                        .setEmbedFooter(interaction);
+                    // 從全域變數中取得 oven_bake 資料
+                    const oven_bake = client.oven_sessions.get(session_id);
+                    if (!oven_bake) {
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 烘烤會話已過期`)
+                            .setDescription(`請重新執行烘烤指令`)
+                            .setEmbedFooter(interaction);
 
-                    return await interaction.editReply({ content: "", embeds: [error_embed], components: [] });
-                };
+                        return await interaction.editReply({ content: "", embeds: [error_embed], components: [] });
+                    };
 
-                const { item_id, amount, coal_amount, duration, item_need, userId: _userId } = oven_bake;
+                    const { item_id, amount, coal_amount, duration, item_need, userId: _userId } = oven_bake;
 
-                if (user.id !== _userId) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 這不是你的烘烤會話`)
-                        .setEmbedFooter(interaction);
+                    if (user.id !== _userId) {
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 這不是你的烘烤會話`)
+                            .setEmbedFooter(interaction);
 
-                    return await interaction.editReply({ content: "", embeds: [error_embed], components: [] });
-                };
+                        return await interaction.editReply({ content: "", embeds: [error_embed], components: [] });
+                    };
 
-                if (!isFoodKey(item_id)) {
-                    throw new Error("given item id is not an id of a food item");
-                };
+                    if (!isFoodKey(item_id)) {
+                        throw new Error("given item id is not an id of a food item");
+                    };
 
-                const output_item_id = bake[item_id];
-                if (!output_item_id) {
-                    throw new Error(`can't find baking output item of item id: ${item_id}`);
-                };
+                    const output_item_id = bake[item_id];
+                    if (!output_item_id) {
+                        throw new Error(`can't find baking output item of item id: ${item_id}`);
+                    };
 
-                const [inventory, bake_data] = await Promise.all([
-                    load_inventory(user.id),
-                    load_bake_data(user.id),
-                ]);
+                    const [inventory, bake_data] = await Promise.all([
+                        load_inventory(user.id),
+                        load_bake_data(user.id),
+                    ]);
 
-                if (bake_data?.length && bake_data.length >= oven_slots) {
+                    if (bake_data?.length && bake_data.length >= oven_slots) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的烤箱已經滿了`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.followUp({ embeds: [embed] });
+                    };
+
+                    // ==================檢查物品==================
+                    let item_missing = [];
+
+                    for (const need_item of item_need) {
+                        const current_item_id = need_item.item;
+                        const need_amount = need_item.amount;
+                        const have_amount = (inventory.get(current_item_id) || 0);
+
+                        if (have_amount < need_amount) {
+                            item_missing.push({
+                                name: get_name_of_id(current_item_id),
+                                amount: need_amount - have_amount,
+                            });
+                        };
+                    };
+
+                    if (item_missing.length > 0) {
+                        const items = [];
+                        for (const missing of item_missing) {
+                            items.push(`${missing.name} \`x${missing.amount}\`個`);
+                        };
+
+                        const embed = await notEnoughItemEmbed(items, interaction, client);
+
+                        const TopLevelComponent = interaction.message.components;
+                        if (TopLevelComponent instanceof ActionRow) {
+                            const components = TopLevelComponent.components;
+                            if (components.length === 2) components[0].setLabel("重試");
+                        };
+
+                        return await interaction.editReply({ embeds: [embed], components: TopLevelComponent });
+                    };
+                    // ============================================
+                    await Promise.all(
+                        item_need
+                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
+                    );
+
+                    const end_time = Math.floor(Date.now() / 1000) + duration;
+
+                    bake_data.push({
+                        userId: user.id,
+                        item_id,
+                        amount,
+                        coal_amount,
+                        end_time,
+                        output_item_id,
+                    });
+
+                    const [_, emoji_drumstick] = await Promise.all([
+                        save_bake_data(user.id, bake_data),
+                        get_emoji("drumstick", client),
+                    ]);
+
+                    // 清理 session 資料
+                    client.oven_sessions.delete(session_id);
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的烤箱已經滿了`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_drumstick} | 成功放進烤箱烘烤 ${amount} 個 ${get_name_of_id(item_id)}`)
+                        .setDescription(`等待至 <t:${end_time}:R>`)
                         .setEmbedFooter(interaction);
 
-                    return await interaction.followUp({ embeds: [embed] });
-                };
-
-                // ==================檢查物品==================
-                let item_missing = [];
-
-                for (const need_item of item_need) {
-                    const current_item_id = need_item.item;
-                    const need_amount = need_item.amount;
-                    const have_amount = (inventory.get(current_item_id) || 0);
-
-                    if (have_amount < need_amount) {
-                        item_missing.push({
-                            name: get_name_of_id(current_item_id),
-                            amount: need_amount - have_amount,
-                        });
-                    };
-                };
-
-                if (item_missing.length > 0) {
-                    const items = [];
-                    for (const missing of item_missing) {
-                        items.push(`${missing.name} \`x${missing.amount}\`個`);
-                    };
-
-                    const embed = await notEnoughItemEmbed(items, interaction, client);
-
-                    const TopLevelComponent = interaction.message.components;
-                    if (TopLevelComponent instanceof ActionRow) {
-                        const components = TopLevelComponent.components;
-                        if (components.length === 2) components[0].setLabel("重試");
-                    };
-
-                    return await interaction.editReply({ embeds: [embed], components: TopLevelComponent });
-                };
-                // ============================================
-                await Promise.all(
-                    item_need
-                        .map(({ item, amount }) => inventory.subtract_item(item, amount)),
-                );
-
-                const end_time = Math.floor(Date.now() / 1000) + duration;
-
-                bake_data.push({
-                    userId: user.id,
-                    item_id,
-                    amount,
-                    coal_amount,
-                    end_time,
-                    output_item_id,
+                    await interaction.editReply({ embeds: [embed], components: [] });
                 });
-
-                const [_, emoji_drumstick] = await Promise.all([
-                    save_bake_data(user.id, bake_data),
-                    get_emoji("drumstick", client),
-                ]);
-
-                // 清理 session 資料
-                client.oven_sessions.delete(session_id);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_drumstick} | 成功放進烤箱烘烤 ${amount} 個 ${get_name_of_id(item_id)}`)
-                    .setDescription(`等待至 <t:${end_time}:R>`)
-                    .setEmbedFooter(interaction);
-
-                await interaction.editReply({ embeds: [embed], components: [] });
-                break;
             }
             case "smelter_smelt": {
-                const [item_id, amount, coal_amount, duration, output_amount, session_id] = otherCustomIDs;
+                return await withLock("smelt", user.id, async () => {
+                    const [item_id, amount, coal_amount, duration, output_amount, session_id] = otherCustomIDs;
 
-                if (!item_exists(item_id)) throw new Error("Invalid Item");
+                    if (!item_exists(item_id)) throw new Error("Invalid Item");
 
-                let [_, inventory, smelt_data, emoji_cross] = await Promise.all([
-                    interaction.deferUpdate(),
-                    load_inventory(user.id),
-                    load_smelt_data(user.id),
-                    get_emoji("crosS", client),
-                ]);
+                    let [_, inventory, smelt_data, emoji_cross] = await Promise.all([
+                        interaction.deferUpdate(),
+                        load_inventory(user.id),
+                        load_smelt_data(user.id),
+                        get_emoji("crosS", client),
+                    ]);
 
-                const smelt_recipe = smeltable_recipe.find(a => a.input.item === item_id);
-                if (!smelt_recipe) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
-                        .setEmbedFooter(interaction);
+                    const smelt_recipe = smeltable_recipe.find(a => a.input.item === item_id);
+                    if (!smelt_recipe) {
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
+                            .setEmbedFooter(interaction);
 
-                    return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
-                };
+                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
+                    };
 
-                // 確保所有數值都被正確解析為整數
-                const parsedAmount = parseInt(amount);
-                const parsedCoalAmount = parseInt(coal_amount);
-                const parsedDuration = parseInt(duration);
+                    // 確保所有數值都被正確解析為整數
+                    const parsedAmount = parseInt(amount);
+                    const parsedCoalAmount = parseInt(coal_amount);
+                    const parsedDuration = parseInt(duration);
 
-                // 從全域變數中取得 item_need 資料
-                const item_need = client.smelter_sessions.get(session_id);
-                if (!item_need) {
+                    // 從全域變數中取得 item_need 資料
+                    const item_need = client.smelter_sessions.get(session_id);
+                    if (!item_need) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 熔鍊會話已過期`)
+                            .setDescription(`請重新執行熔鍊指令`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.editReply({ embeds: [embed], components: [] });
+                    };
+
+                    // ==================檢查物品==================
+                    let item_missing = [];
+
+                    for (const need_item of item_need) {
+                        const current_item_id = need_item.item;
+                        const need_amount = need_item.amount;
+
+                        const not_enough_item = userHaveNotEnoughItems(inventory, current_item_id, need_amount);
+                        if (not_enough_item) item_missing.push(not_enough_item);
+                    };
+
+                    if (item_missing.length > 0) {
+                        const embed = await notEnoughItemEmbed(item_missing, interaction, client);
+
+                        return await interaction.editReply({ embeds: [embed] });
+                    };
+                    // ==================檢查物品==================
+                    await Promise.all(
+                        item_need
+                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
+                    );
+
+                    const output_item_id = smelt_recipe.output;
+                    const end_time = Math.floor(Date.now() / 1000) + parsedDuration;
+
+                    if (smelt_data.length >= smelter_slots) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.followUp({ embeds: [embed] });
+                    };
+
+                    smelt_data.push({
+                        userId: user.id,
+                        item_id,
+                        amount: parsedAmount,
+                        coal_amount: parsedCoalAmount,
+                        end_time,
+                        output_item_id,
+                        output_amount: parseInt(output_amount),
+                    });
+
+                    const [emoji_furnace, __] = await Promise.all([
+                        get_emoji("furnace", client),
+                        save_smelt_data(user.id, smelt_data),
+                    ]);
+
+                    // 清理 session 資料
+                    client.smelter_sessions.delete(session_id);
+
                     const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 熔鍊會話已過期`)
-                        .setDescription(`請重新執行熔鍊指令`)
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_furnace} | 成功放進煉金爐內`)
+                        .setDescription(`等待至 <t:${end_time}:R>`)
                         .setEmbedFooter(interaction);
 
-                    return await interaction.editReply({ embeds: [embed], components: [] });
-                };
-
-                // ==================檢查物品==================
-                let item_missing = [];
-
-                for (const need_item of item_need) {
-                    const current_item_id = need_item.item;
-                    const need_amount = need_item.amount;
-
-                    const not_enough_item = userHaveNotEnoughItems(inventory, current_item_id, need_amount);
-                    if (not_enough_item) item_missing.push(not_enough_item);
-                };
-
-                if (item_missing.length > 0) {
-                    const embed = await notEnoughItemEmbed(item_missing, interaction, client);
-
-                    return await interaction.editReply({ embeds: [embed] });
-                };
-                // ==================檢查物品==================
-                await Promise.all(
-                    item_need
-                        .map(({ item, amount }) => inventory.subtract_item(item, amount)),
-                );
-
-                const output_item_id = smelt_recipe.output;
-                const end_time = Math.floor(Date.now() / 1000) + parsedDuration;
-
-                if (smelt_data.length >= smelter_slots) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.followUp({ embeds: [embed] });
-                };
-
-                smelt_data.push({
-                    userId: user.id,
-                    item_id,
-                    amount: parsedAmount,
-                    coal_amount: parsedCoalAmount,
-                    end_time,
-                    output_item_id,
-                    output_amount: parseInt(output_amount),
+                    await interaction.editReply({ embeds: [embed], components: [] });
                 });
-
-                const [emoji_furnace, __] = await Promise.all([
-                    get_emoji("furnace", client),
-                    save_smelt_data(user.id, smelt_data),
-                ]);
-
-                // 清理 session 資料
-                client.smelter_sessions.delete(session_id);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_furnace} | 成功放進煉金爐內`)
-                    .setDescription(`等待至 <t:${end_time}:R>`)
-                    .setEmbedFooter(interaction);
-
-                await interaction.editReply({ embeds: [embed], components: [] });
-                break;
             }
             case "marry_accept": {
                 const [userId] = otherCustomIDs;

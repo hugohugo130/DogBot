@@ -21,6 +21,7 @@ import {
 import {
     load_bake_data,
     save_bake_data,
+    withLock,
 } from "../../../utils/file.js";
 import {
     load_inventory,
@@ -401,236 +402,238 @@ export const bakeSlash = {
         const first_food = interaction.options.getString("food", false);
         const auto_amount = interaction.options.getString("auto_dispense_food", false) ?? false;
 
-        let rpg_data = await load_rpg_data(userId);
-        const [inventory, bake_data, [wrongJobEmbed, row], [emoji_cross, emoji_drumstick]] = await Promise.all([
-            load_inventory(userId),
-            load_bake_data(userId),
-            wrong_job_embed(rpg_data, "/bake", userId, interaction, client),
-            get_emojis(["crosS", "drumstick"], client),
-        ]);
+        return await withLock("bake", userId, async () => {
+            let rpg_data = await load_rpg_data(userId);
+            const [inventory, bake_data, [wrongJobEmbed, row], [emoji_cross, emoji_drumstick]] = await Promise.all([
+                load_inventory(userId),
+                load_bake_data(userId),
+                wrong_job_embed(rpg_data, "/bake", userId, interaction, client),
+                get_emojis(["crosS", "drumstick"], client),
+            ]);
 
-        if (wrongJobEmbed) return await interaction.reply({ embeds: [wrongJobEmbed], components: row ? [row] : [], flags: MessageFlags.Ephemeral });
+            if (wrongJobEmbed) return await interaction.reply({ embeds: [wrongJobEmbed], components: row ? [row] : [], flags: MessageFlags.Ephemeral });
 
-        switch (interaction.options.getSubcommand()) {
-            case "bake": {
-                const oven_remain_slots = oven_slots - (bake_data?.length || 0);
+            switch (interaction.options.getSubcommand()) {
+                case "bake": {
+                    const oven_remain_slots = oven_slots - (bake_data?.length || 0);
 
-                if (oven_remain_slots < 1) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的烤箱已經滿了`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!first_food || !isFoodKey(first_food) || !bake[first_food]) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 找不到這個烘培配方`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (first_food && !inventory.get(first_food)) {
-                    const error_embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你沒有這個食物`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
-                };
-
-                let items = first_food ? [first_food] : [];
-                let amounts = [interaction.options.getInteger("amount") ?? 1];
-                const allFoods = interaction.options.getBoolean("all") ?? false;
-
-                if (!first_food && !allFoods && !auto_amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你什麼也沒有選擇`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!first_food && amounts[0] && !allFoods && !auto_amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 錯誤的數量`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (first_food && auto_amount === "foods") {
-                    const item_name = get_name_of_id(first_food);
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 指定食物和自動分配食物不能一起用`)
-                        .setDescription(`如果你想要自動分配${item_name}的數量，可以改成自動分配物品數量`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (allFoods && auto_amount) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 烘培所有指定食物和自動挑選食物不能一起用`)
-                        .setDescription(`如果你想要自動挑選食物，可以直接選"自動挑選食物"，會自動幫你選可以烘培、最多的物品`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (!first_food && auto_amount === "amount") {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 自動選擇數量需要指定食物`)
-                        .setDescription("這樣才可以自動分配目前所有食物的數量，並放進目前可以烘培的位置")
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-                };
-
-                if (allFoods && !auto_amount && first_food) {
-                    amounts = [inventory.get(first_food) || 1];
-                } else if (auto_amount) {
-                    if (auto_amount === "amount" && first_food) {
-                        amounts = divide(inventory.get(first_food) ?? 0, oven_remain_slots);
-                    } else { // auto_amount === "foods"
-                        const entries = /** @type {[keyof typeof bake, number][]} */ (inventory.entries().toArray()
-                            .filter(([key]) => key in bake))                   // 過濾掉不可烘烤的物品
-                            .sort(([, valueA], [, valueB]) => valueB - valueA) // 按數量降序排序
-                            .slice(0, oven_remain_slots);                      // 取前 {oven_remain_slots} 個物品
-
-                        items = entries.map(([key]) => key);
-                        amounts = entries.map(([, value]) => value);
-                    };
-                };
-
-                const total_need_coal = Math.ceil(amounts.reduce((sum, amount) => sum + amount, 0) / 2);
-                const coal_amount = inventory.get("coal") ?? 0;
-
-                if (coal_amount < total_need_coal) {
-                    const item_list = [{
-                        item: "coal",
-                        amount: total_need_coal - coal_amount,
-                    }];
-
-                    return await interaction.reply({ embeds: [await notEnoughItemEmbed(item_list)] });
-                };
-
-                await interaction.deferReply();
-
-                for (const [index, item] of items.entries()) {
-                    const amount = amounts[index];
-                    if (!amount) continue;
-
-                    await bake_bake(interaction, userId, item, amount, client, index === 0 ? 1 : 2);
-                };
-
-                break;
-            }
-
-            case "info": {
-                await interaction.deferReply();
-
-                const used_slots = bake_data ? bake_data.length : 0;
-                const current_time = Math.floor(Date.now() / 1000);
-
-                const embed = new EmbedBuilder()
-                    .setColor(embed_default_color)
-                    .setTitle(`${emoji_drumstick} | 你的烤箱使用狀況`)
-                    .setDescription(`使用率 \`[${used_slots} / ${oven_slots}]\``)
-                    .setEmbedFooter(interaction);
-
-                if (!bake_data || bake_data.length === 0) {
-                    embed.setDescription(`使用率 \`[${used_slots} / ${oven_slots}]\`\n\n你的烤箱目前是空的`);
-                } else {
-                    for (let i = 0; i < Math.min(25, bake_data.length); i++) {
-                        const item = bake_data[i];
-                        const input_name = get_name_of_id(item.item_id);
-                        const output_name = get_name_of_id(item.output_item_id);
-
-                        const total_duration = item.amount * 60;
-                        const start_time = item.end_time - total_duration;
-                        const elapsed_time = current_time - start_time;
-                        const progress = Math.min(100, Math.max(0, (elapsed_time / total_duration) * 100));
-
-                        const time_ago = `<t:${item.end_time}:R>`;
-
-                        embed.addFields({
-                            name: `${i + 1}. ${input_name} x${item.amount}`,
-                            value: `=> ${output_name}x${item.amount} (完成度：${Math.round(progress)}% ${time_ago})`,
-                            inline: false
-                        });
-                    };
-                };
-
-                await interaction.editReply({ embeds: [embed] });
-                break;
-            }
-
-            case "get": {
-                await interaction.deferReply();
-
-                if (!bake_data || bake_data.length === 0) {
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 你的烤箱是空的`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.editReply({ embeds: [embed] });
-                };
-
-                const loop_times = interaction.options.getBoolean("all") ? bake_data.length : 1;
-                const embeds = [];
-
-                for (let i = 0; i < loop_times; i++) {
-                    const index = (interaction.options.getInteger("id") ?? 1) - 1;
-
-                    if (index < 0 || index >= bake_data.length) {
-                        const embed = new EmbedBuilder()
+                    if (oven_remain_slots < 1) {
+                        const error_embed = new EmbedBuilder()
                             .setColor(embed_error_color)
-                            .setTitle(`${emoji_cross} | 錯誤的物品編號`)
+                            .setTitle(`${emoji_cross} | 你的烤箱已經滿了`)
                             .setEmbedFooter(interaction);
 
-                        embeds.push(embed);
+                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
                     };
 
-                    const item = bake_data[index];
+                    if (!first_food || !isFoodKey(first_food) || !bake[first_food]) {
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 找不到這個烘培配方`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (first_food && !inventory.get(first_food)) {
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你沒有這個食物`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    let items = first_food ? [first_food] : [];
+                    let amounts = [interaction.options.getInteger("amount") ?? 1];
+                    const allFoods = interaction.options.getBoolean("all") ?? false;
+
+                    if (!first_food && !allFoods && !auto_amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你什麼也沒有選擇`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (!first_food && amounts[0] && !allFoods && !auto_amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 錯誤的數量`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (first_food && auto_amount === "foods") {
+                        const item_name = get_name_of_id(first_food);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 指定食物和自動分配食物不能一起用`)
+                            .setDescription(`如果你想要自動分配${item_name}的數量，可以改成自動分配物品數量`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (allFoods && auto_amount) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 烘培所有指定食物和自動挑選食物不能一起用`)
+                            .setDescription(`如果你想要自動挑選食物，可以直接選"自動挑選食物"，會自動幫你選可以烘培、最多的物品`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (!first_food && auto_amount === "amount") {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 自動選擇數量需要指定食物`)
+                            .setDescription("這樣才可以自動分配目前所有食物的數量，並放進目前可以烘培的位置")
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (allFoods && !auto_amount && first_food) {
+                        amounts = [inventory.get(first_food) || 1];
+                    } else if (auto_amount) {
+                        if (auto_amount === "amount" && first_food) {
+                            amounts = divide(inventory.get(first_food) ?? 0, oven_remain_slots);
+                        } else { // auto_amount === "foods"
+                            const entries = /** @type {[keyof typeof bake, number][]} */ (inventory.entries().toArray()
+                                .filter(([key]) => key in bake))                   // 過濾掉不可烘烤的物品
+                                .sort(([, valueA], [, valueB]) => valueB - valueA) // 按數量降序排序
+                                .slice(0, oven_remain_slots);                      // 取前 {oven_remain_slots} 個物品
+
+                            items = entries.map(([key]) => key);
+                            amounts = entries.map(([, value]) => value);
+                        };
+                    };
+
+                    const total_need_coal = Math.ceil(amounts.reduce((sum, amount) => sum + amount, 0) / 2);
+                    const coal_amount = inventory.get("coal") ?? 0;
+
+                    if (coal_amount < total_need_coal) {
+                        const item_list = [{
+                            item: "coal",
+                            amount: total_need_coal - coal_amount,
+                        }];
+
+                        return await interaction.reply({ embeds: [await notEnoughItemEmbed(item_list)] });
+                    };
+
+                    await interaction.deferReply();
+
+                    for (const [index, item] of items.entries()) {
+                        const amount = amounts[index];
+                        if (!amount) continue;
+
+                        await bake_bake(interaction, userId, item, amount, client, index === 0 ? 1 : 2);
+                    };
+
+                    break;
+                }
+
+                case "info": {
+                    await interaction.deferReply();
+
+                    const used_slots = bake_data ? bake_data.length : 0;
                     const current_time = Math.floor(Date.now() / 1000);
-                    if (current_time < item.end_time) {
+
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_default_color)
+                        .setTitle(`${emoji_drumstick} | 你的烤箱使用狀況`)
+                        .setDescription(`使用率 \`[${used_slots} / ${oven_slots}]\``)
+                        .setEmbedFooter(interaction);
+
+                    if (!bake_data || bake_data.length === 0) {
+                        embed.setDescription(`使用率 \`[${used_slots} / ${oven_slots}]\`\n\n你的烤箱目前是空的`);
+                    } else {
+                        for (let i = 0; i < Math.min(25, bake_data.length); i++) {
+                            const item = bake_data[i];
+                            const input_name = get_name_of_id(item.item_id);
+                            const output_name = get_name_of_id(item.output_item_id);
+
+                            const total_duration = item.amount * 60;
+                            const start_time = item.end_time - total_duration;
+                            const elapsed_time = current_time - start_time;
+                            const progress = Math.min(100, Math.max(0, (elapsed_time / total_duration) * 100));
+
+                            const time_ago = `<t:${item.end_time}:R>`;
+
+                            embed.addFields({
+                                name: `${i + 1}. ${input_name} x${item.amount}`,
+                                value: `=> ${output_name}x${item.amount} (完成度：${Math.round(progress)}% ${time_ago})`,
+                                inline: false
+                            });
+                        };
+                    };
+
+                    await interaction.editReply({ embeds: [embed] });
+                    break;
+                }
+
+                case "get": {
+                    await interaction.deferReply();
+
+                    if (!bake_data || bake_data.length === 0) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
-                            .setTitle(`${emoji_cross} | 烘烤還沒完成`)
+                            .setTitle(`${emoji_cross} | 你的烤箱是空的`)
                             .setEmbedFooter(interaction);
 
-                        embeds.push(embed);
-                    } else {
-                        // 從烤箱移除該物品
-                        bake_data.splice(index, 1);
-
-                        await Promise.all([
-                            inventory.add_item(item.output_item_id, item.amount),
-                            save_bake_data(userId, bake_data),
-                        ]);
-
-                        const embed = new EmbedBuilder()
-                            .setColor(embed_default_color)
-                            .setTitle(`${emoji_drumstick} | 成功從烤箱取出了 ${get_name_of_id(item.output_item_id)}x${item.amount}`)
-                            .setEmbedFooter(interaction);
-
-                        embeds.push(embed);
+                        return await interaction.editReply({ embeds: [embed] });
                     };
-                };
 
-                await interaction.editReply({ embeds });
-                break;
-            }
-        };
+                    const loop_times = interaction.options.getBoolean("all") ? bake_data.length : 1;
+                    const embeds = [];
+
+                    for (let i = 0; i < loop_times; i++) {
+                        const index = (interaction.options.getInteger("id") ?? 1) - 1;
+
+                        if (index < 0 || index >= bake_data.length) {
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 錯誤的物品編號`)
+                                .setEmbedFooter(interaction);
+
+                            embeds.push(embed);
+                        };
+
+                        const item = bake_data[index];
+                        const current_time = Math.floor(Date.now() / 1000);
+                        if (current_time < item.end_time) {
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 烘烤還沒完成`)
+                                .setEmbedFooter(interaction);
+
+                            embeds.push(embed);
+                        } else {
+                            // 從烤箱移除該物品
+                            bake_data.splice(index, 1);
+
+                            await Promise.all([
+                                inventory.add_item(item.output_item_id, item.amount),
+                                save_bake_data(userId, bake_data),
+                            ]);
+
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_default_color)
+                                .setTitle(`${emoji_drumstick} | 成功從烤箱取出了 ${get_name_of_id(item.output_item_id)}x${item.amount}`)
+                                .setEmbedFooter(interaction);
+
+                            embeds.push(embed);
+                        };
+                    };
+
+                    await interaction.editReply({ embeds });
+                    break;
+                }
+            };
+        });
     },
 };
