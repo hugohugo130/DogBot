@@ -3177,19 +3177,23 @@ export async function execute(client, message) {
         if (!data["rpg"] || !inpref?.length) return;
     };
 
-    if (Object.hasOwn(client.lock.rpg_handler, userId)) {
+    const running_entry = [...client.lock.rpg_handler].find((entry) => entry.startsWith(`${userId}|`));
+
+    if (running_entry) {
         const emoji_cross = await get_emoji("crosS", client);
 
-        const running_cmd = client.lock.rpg_handler[userId];
-
-        if (!running_cmd) delete client.lock.rpg_handler[userId];
+        const running_cmd = running_entry
+            ? running_entry.slice(userId.length + 1)
+            : null;
 
         const embed = new EmbedBuilder()
             .setColor(embed_error_color)
-            .setTitle(`${emoji_cross} | 你已經在執行 ${running_cmd} 指令了`);
+            .setTitle(`${emoji_cross} | 你已經在執行 ${running_cmd ?? "其他"} 指令了`);
 
         return await message.reply({ embeds: [embed] });
     };
+
+    let handler_key = null;
 
     try {
         const command = message.content.split(" ")[0].toLowerCase();
@@ -3201,7 +3205,8 @@ export async function execute(client, message) {
         };
 
         if (rpg_commands[command]) {
-            client.lock.rpg_handler[userId] = cmdName;
+            handler_key = `${userId}|${cmdName}`;
+            client.lock.rpg_handler.add(handler_key);
         };
 
         // 超時機制
@@ -3220,7 +3225,7 @@ export async function execute(client, message) {
 
         const jump_url = get_message_jump_url(message);
         const error_message = error instanceof Error && error.message === "指令執行超時"
-            ? `RPG 指令執行超時: userId=${userId}, command=${client.lock.rpg_handler[userId]}`
+            ? `RPG 指令執行超時: ${handler_key ?? "unknown"}`
             : `處理rpg遊戲訊息時發生錯誤: ${errorStack}`;
 
         logger.error(error_message, jump_url ? { jump_url } : undefined);
@@ -3228,7 +3233,9 @@ export async function execute(client, message) {
         const loophole_embeds = await get_loophole_embed(error, null, client);
         await message.reply({ embeds: loophole_embeds });
     } finally {
-        delete client.lock.rpg_handler[userId];
+        if (handler_key) {
+            client.lock.rpg_handler.delete(handler_key);
+        };
     };
 };
 

@@ -965,7 +965,7 @@ export const name = Events.InteractionCreate;
  * @returns {Promise<InteractionResponse | Message | void>}
  */
 export async function execute(client, int) {
-    const { user, guild, channel, locale, message } = int;
+    const { user, guild, channel, locale } = int;
 
     if (client.get_user_locale(user.id) !== locale) {
         client.save_user_locale(user.id, locale);
@@ -973,7 +973,6 @@ export async function execute(client, int) {
 
     if (!int.isButton() && !int.isStringSelectMenu()) return;
     const [interactionCategory, originalUserId, ...otherCustomIDs] = int.customId.split("|");
-    const button_key = `${message.id}|${int.customId}`;
 
     let locked = false;
     try {
@@ -998,10 +997,7 @@ export async function execute(client, int) {
             return;
         };
 
-        if (
-            client.lock.rpg_button.has(user.id)
-            || client.lock.rpg_button_id.has(button_key)
-        ) {
+        if (client.lock.rpg_button.has(user.id)) {
             const emoji_cross = await get_emoji("crosS", client);
             const lang_button_too_fast = get_lang_data(locale, "general", "button.too_fast");
 
@@ -1015,7 +1011,6 @@ export async function execute(client, int) {
         };
 
         client.lock.rpg_button.add(user.id);
-        client.lock.rpg_button_id.add(button_key);
         locked = true;
 
         setImmediate(() => {
@@ -3393,7 +3388,6 @@ export async function execute(client, int) {
     } finally {
         if (locked) {
             client.lock.rpg_button.delete(user.id);
-            client.lock.rpg_button_id.delete(button_key);
         };
     };
 };
