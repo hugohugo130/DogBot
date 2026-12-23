@@ -60,6 +60,12 @@ function getLoggerManager(managerId) {
 
 const DEBUG = false;
 
+// 供進度顯示等模組判斷是否停用抑制行為（DEBUG 時改回逐項 log）
+/** @returns {typeof DEBUG} */
+export function isLoggerDebug() {
+    return DEBUG;
+};
+
 // 顏色映射
 /** @type {{ [k: string]: number }} */
 const LEVEL_COLORS = {

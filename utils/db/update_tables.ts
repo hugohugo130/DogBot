@@ -9,7 +9,12 @@ import {
 } from "./db.ts";
 import {
     get_logger,
+    isLoggerDebug,
 } from "../logger.js";
+import {
+    clearProgress,
+    updateProgress,
+} from "../progress.ts";
 import {
     importModules,
 } from "../customs/custom_import.js";
@@ -352,14 +357,14 @@ async function parseTableCreateSql(
  *   - 補上 / 更新定義有變的約束（CHECK / UNIQUE / PK / FK）
  *   - 補上缺少的索引
  */
-export async function update_tables(cache: boolean = true, ignore: Set<SQLTable> = new Set()): Promise<void> {
+export async function update_tables(cache: boolean = true, ignore: Set<SQLTable> = new Set()): Promise<{ columnsAdded: number, constraintsAddedOrUpdated: number, indexesAdded: number }> {
     const logger = get_logger();
     const { TABLES_METADATA } = await importModules("./config.ts", cache) as typeof import("./config");
 
+    const stats = { columnsAdded: 0, constraintsAddedOrUpdated: 0, indexesAdded: 0 };
+
     const entries = Object.entries(TABLES_METADATA) as [SQLTable, TableMeta][];
     const client = await connectPool();
-
-    logger.info("正在檢查資料庫表結構");
 
     try {
         /* ---------- 0. 每張表的 CREATE 只解析一次 ---------- */
@@ -371,6 +376,7 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
         );
         for (const result of parseResults) {
             if ("error" in result) {
+                clearProgress();
                 logger.error(result.error);
             } else {
                 parsedTables.set(result.table_name, result.info);
@@ -462,6 +468,7 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
             if (!info) continue; // parse 失敗已在上面記過 log
             if (!existingTables.has(table_name)) continue;
             if (!info.createBody) {
+                clearProgress();
                 logger.warn(`找不到表 ${table_name} 的 CREATE TABLE 定義`);
                 continue;
             };
@@ -566,13 +573,20 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
                 if (!colName) continue;
                 if (existingColumns.has(colName)) continue;
 
-                logger.info(`表 ${table_name} 補上欄位: ${colName}`);
+                if (isLoggerDebug()) {
+                    logger.info(`表 ${table_name} 補上欄位: ${colName}`);
+                } else {
+                    updateProgress(`補欄位: ${table_name}.${colName}`);
+                };
+
                 try {
                     const colSql = await renderColumn(colEl, version);
                     await client.query(
                         `ALTER TABLE ${quoteIdent(table_name)} ADD COLUMN ${colSql}`,
                     );
+                    stats.columnsAdded++;
                 } catch (err) {
+                    clearProgress();
                     logger.error(
                         err instanceof Error
                             ? `表 ${table_name} 新增欄位 ${colName} 失敗: ${err.message}`
@@ -615,6 +629,7 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
             for (const conEl of constraintElts) {
                 const constraint = asAstNode(conEl.Constraint);
                 if (constraint && !asString(constraint.conname)) {
+                    clearProgress();
                     logger.warn(
                         `表 ${table_name} 有未命名的約束無法自動同步，請補上 CONSTRAINT 名稱`,
                     );
@@ -635,11 +650,15 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
                     if (!body) continue;
 
                     const isUpdate = actualDef !== undefined;
-                    logger.info(
-                        isUpdate
-                            ? `表 ${table_name} 更新約束: ${name}`
-                            : `表 ${table_name} 補上約束: ${name}`,
-                    );
+                    if (isLoggerDebug()) {
+                        logger.info(
+                            isUpdate
+                                ? `表 ${table_name} 更新約束: ${name}`
+                                : `表 ${table_name} 補上約束: ${name}`,
+                        );
+                    } else {
+                        updateProgress(`處理約束: ${table_name}.${name}`);
+                    };
 
                     // DROP + ADD 必須同一個 transaction，避免「約束消失」的半殘狀態
                     await client.query("BEGIN");
@@ -653,8 +672,10 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
                             `ALTER TABLE ${quoteIdent(table_name)} ADD ${body}`,
                         );
                         await client.query("COMMIT");
+                        stats.constraintsAddedOrUpdated++;
                     } catch (err) {
                         await client.query("ROLLBACK");
+                        clearProgress();
                         logger.error(
                             err instanceof Error
                                 ? `表 ${table_name} 同步約束 ${name} 失敗: ${err.message}`
@@ -668,16 +689,24 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
             for (const indexBody of info.indexBodies) {
                 const indexName = asString(indexBody.idxname);
                 if (!indexName) {
+                    clearProgress();
                     logger.warn(`表 ${table_name} 有無法辨識名稱的索引`);
                     continue;
                 };
                 if (existingIndexNames.has(indexName)) continue;
 
-                logger.info(`表 ${table_name} 補上索引: ${indexName}`);
+                if (isLoggerDebug()) {
+                    logger.info(`表 ${table_name} 補上索引: ${indexName}`);
+                } else {
+                    updateProgress(`補索引: ${table_name}.${indexName}`);
+                };
+
                 try {
                     const indexSql = await deparseStmt({ IndexStmt: indexBody }, version);
                     await client.query(indexSql);
+                    stats.indexesAdded++;
                 } catch (err) {
+                    clearProgress();
                     logger.error(
                         err instanceof Error
                             ? `表 ${table_name} 新增索引 ${indexName} 失敗: ${err.message}`
@@ -690,5 +719,5 @@ export async function update_tables(cache: boolean = true, ignore: Set<SQLTable>
         client.release();
     };
 
-    logger.info("已檢查資料庫表結構");
+    return stats;
 };

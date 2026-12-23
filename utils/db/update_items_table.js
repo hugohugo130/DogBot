@@ -5,6 +5,10 @@ import {
     get_logger,
 } from "../logger.js";
 import {
+    startProgress,
+    finishProgress,
+} from "../progress.ts";
+import {
     importModules,
 } from "../customs/custom_import.js";
 
@@ -13,8 +17,11 @@ import {
  * @returns {Promise<void>}
  */
 export async function update_items(cache = true) {
-    const logger = get_logger();
-    logger.info("正在檢查並更新items表");
+    const logger = get_logger({ name: "items" });
+    startProgress("items");
+
+    let insertedCount = 0;
+    let deletedCount = 0;
 
     const { name } = /** @type {import("../rpg.ts")} */ (await importModules("../rpg.ts", cache));
 
@@ -50,6 +57,7 @@ export async function update_items(cache = true) {
                 command,
                 flatParams,
             );
+            insertedCount = toInsert.length;
         };
 
         // 4. 需要 DELETE 的：資料庫有 & 目前沒有
@@ -60,6 +68,7 @@ export async function update_items(cache = true) {
                 command,
                 [toDelete],
             );
+            deletedCount = toDelete.length;
         };
 
         await client.commit();
@@ -68,7 +77,10 @@ export async function update_items(cache = true) {
         throw err;
     } finally {
         client.release();
+        finishProgress();
     };
 
-    logger.info("已成功檢查並更新items表");
+    if (insertedCount > 0 || deletedCount > 0) {
+        logger.info(`已更新 items 表：+${insertedCount} -${deletedCount}`);
+    };
 };

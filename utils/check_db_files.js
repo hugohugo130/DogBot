@@ -16,6 +16,7 @@ import {
 } from "./file.js";
 import {
     get_logger,
+    isLoggerDebug,
 } from "./logger.js";
 import {
     wait_for_client,
@@ -239,7 +240,9 @@ async function make_db_compatible(users, guilds) {
  * @returns {Promise<void>}
  */
 async function checkDBFilesDefault(client = global._client) {
-    logger.info("開始更新資料庫檔案 (用戶和伺服器的預設值)");
+    if (isLoggerDebug()) {
+        logger.info("開始更新資料庫檔案 (用戶和伺服器的預設值)");
+    };
     if (!client) client = await wait_for_client();
 
     const start_time = Date.now();

@@ -3,7 +3,11 @@ import {
 } from "./db.ts";
 import {
     get_logger,
+    isLoggerDebug,
 } from "../logger.js";
+import {
+    updateProgress,
+} from "../progress.ts";
 import {
     importModules,
 } from "../customs/custom_import.js";
@@ -25,8 +29,6 @@ export async function create_tables(cache = true) {
         .filter(([_, value]) => value.CREATE !== undefined)
         .map(([key, value]) => /** @type {[keyof typeof TABLES_METADATA, string]} */([key, (value.CREATE)]));
 
-    logger.info("正在檢查資料庫表是否存在");
-
     const client = await connectPool();
     try {
         const table_names = commands.map(([table_name]) => table_name);
@@ -44,7 +46,12 @@ export async function create_tables(cache = true) {
         for (const [table_name, command] of commands) {
             if (existsByTable.get(table_name)) continue;
 
-            logger.info(`創建資料庫表: ${table_name}`);
+            if (isLoggerDebug()) {
+                logger.info(`創建資料庫表: ${table_name}`);
+            } else {
+                updateProgress(`正在建立資料庫表: ${table_name}`);
+            };
+
             await client.query(command);
             created.add(table_name);
         };
@@ -52,6 +59,5 @@ export async function create_tables(cache = true) {
         client.release();
     };
 
-    logger.info("已檢查資料庫表是否存在");
     return created;
 };

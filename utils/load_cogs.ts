@@ -13,7 +13,14 @@ import {
 } from "./file.js";
 import {
     get_logger,
+    isLoggerDebug,
 } from "./logger.js";
+import {
+    startProgress,
+    updateProgress,
+    clearProgress,
+    finishProgress,
+} from "./progress.ts";
 import {
     cogsFolder,
 } from "./config.ts";
@@ -59,11 +66,13 @@ async function load_cog(
             const jump_url = get_message_jump_url(args[0]);
             const msg = `執行 ${itemPath} 時發生錯誤: ${errorStack}`;
 
+            clearProgress();
             logger.error(msg, jump_url ? { jump_url } : undefined);
         };
     };
 
     if (!Object.hasOwn(cog, "execute")) {
+        clearProgress();
         logger.warn(`找不到 cog ${itemPath} 的 execute 屬性`);
         return 0;
     };
@@ -77,7 +86,7 @@ async function load_cog(
 
         if (!client.eventListeners.has(event_name)) {
             client.eventListeners.set(event_name, new Set());
-        }
+        };
         client.eventListeners.get(event_name)!.add(run_execute);
     } else {
         await run_execute(client);
@@ -93,18 +102,24 @@ export async function load_cogs(client: DogClient, quiet: boolean = false, force
             encoding: "utf-8",
         });
 
-        let loaded = 0;
-
+        const candidates: { relativePath: string, itemPath: string }[] = [];
         for (const relativePath of items) {
             const parts = relativePath.split(path.sep);
             if (parts.some((p) => load_skiplist.includes(p))) continue;
             if (!extensions.some((ext) => relativePath.endsWith(ext))) continue;
 
             const itemPath = path.join(cogsFolder, relativePath);
-
             const stat = await fsp.stat(itemPath);
             if (!stat.isFile()) continue;
 
+            candidates.push({ relativePath, itemPath });
+        };
+
+        if (!quiet && !isLoggerDebug()) startProgress("cogs");
+
+        let loaded = 0;
+
+        for (const { relativePath, itemPath } of candidates) {
             try {
                 const cogUrl = pathToFileURL(itemPath).href;
                 const cog = await import(forceReload
@@ -113,16 +128,26 @@ export async function load_cogs(client: DogClient, quiet: boolean = false, force
                 const success = await load_cog(client, cog, itemPath);
                 if (!success) continue;
 
-                if (!quiet) logger.info(`✅ Loaded ${relativePath}`);
                 loaded++;
+                if (!quiet) {
+                    if (isLoggerDebug()) {
+                        logger.info(`✅ Loaded ${relativePath}`);
+                    } else {
+                        updateProgress(`Loaded ${loaded}/${candidates.length}: ${relativePath}`);
+                    };
+                };
             } catch (err) {
+                clearProgress();
                 logger.error(`加載 ${itemPath} 時發生錯誤: ${util.inspect(err, { depth: null })}`);
             };
         };
 
         return loaded;
     } catch (error) {
+        clearProgress();
         logger.error(`加載程式碼(cogs)時出錯:\n${util.inspect(error, { depth: null })}`);
         return 0;
+    } finally {
+        finishProgress();
     };
 };

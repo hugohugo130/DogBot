@@ -12,7 +12,12 @@ import "./utils/globalsetup.ts"; // setup global values
 import "./utils/check.env.js"; // check .env file
 import {
     get_logger,
+    isLoggerDebug,
 } from "./utils/logger.js";
+import {
+    startProgress,
+    finishProgress,
+} from "./utils/progress.ts";
 import {
     load_cogs,
 } from "./utils/load_cogs.ts";
@@ -265,11 +270,34 @@ client.once(Events.ClientReady, async () => {
 if (import.meta.main) {
     const [checkDBCorruptedPromise, ffprobePromise] = [
         checkDBFilesCorrupted(),
-        IsFFprobeInstalled(),
+        musicSearchEngine.length ? IsFFprobeInstalled() : 0,
     ];
+
     await validateTableCreateSql();
-    const created_tables = await create_tables(!global.noCache);
-    await update_tables(!global.noCache, created_tables);
+    if (isLoggerDebug()) {
+        const created_tables = await create_tables(!global.noCache);
+        await update_tables(!global.noCache, created_tables);
+    } else {
+        const db_logger = get_logger({ name: "Database" });
+        startProgress("Database");
+        try {
+            const created_tables = await create_tables(!global.noCache);
+            const updateStats = await update_tables(!global.noCache, created_tables);
+            finishProgress();
+            if (created_tables.size > 0 || updateStats.columnsAdded > 0 || updateStats.constraintsAddedOrUpdated > 0 || updateStats.indexesAdded > 0) {
+                const parts = [];
+                if (created_tables.size > 0) parts.push(`新建 ${created_tables.size} 張表`);
+                if (updateStats.columnsAdded > 0) parts.push(`補欄位 ${updateStats.columnsAdded}`);
+                if (updateStats.constraintsAddedOrUpdated > 0) parts.push(`補/改約束 ${updateStats.constraintsAddedOrUpdated}`);
+                if (updateStats.indexesAdded > 0) parts.push(`補索引 ${updateStats.indexesAdded}`);
+                db_logger.info(`資料庫表結構檢查完成：${parts.join("、")}`);
+            };
+        } catch (err) {
+            finishProgress();
+            throw err;
+        };
+    };
+
     const [_, __, ffprobeInstalled] = await Promise.all([
         update_items(),
         checkDBCorruptedPromise,
