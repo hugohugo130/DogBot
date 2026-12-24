@@ -7,6 +7,9 @@ import {
     load_rpg_data,
 } from "../utils/db/rpg.ts";
 import {
+    withLock,
+} from "../utils/file.js";
+import {
     get_emoji,
 } from "../utils/rpg.ts";
 import {
@@ -19,9 +22,6 @@ import {
     daily_sign_guildIDs,
     embed_default_color,
 } from "../utils/config.ts";
-import {
-    RPGData,
-} from "../utils/db/tables.ts";
 import DogClient from "../utils/customs/client.js";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
 
@@ -69,65 +69,64 @@ export function hasSignedTodayOrBrokeSign(lastSignTime) {
 
 /**
  * Sign Function
- * @param {RPGData} rpg_data - RPG data
  * @param {Message} message - Discord Message
  * @param {DogClient | null} [client] - Discord Client
  * @returns {Promise<boolean>} true if signed successfully, otherwise false
  */
-export async function sign(rpg_data, message, client = null) {
+export async function sign(message, client = null) {
     if (!client) client = await wait_for_client();
     const user = message.author;
+    if (!user) return false;
 
-    if (!rpg_data.job) return false;
-    if (!rpg_data.daily_times || typeof rpg_data.daily_times !== "number") rpg_data.daily_times = 0;
+    return await withLock("daily_sign", user.id, async () => {
+        const fresh_rpg_data = await load_rpg_data(user.id);
 
-    let daily_times = rpg_data.daily_times;
+        if (!fresh_rpg_data.job) return false;
+        if (hasSignedTodayOrBrokeSign(fresh_rpg_data.daily)[0]) return false;
 
-    // const [signedToday, brokeSign] = hasSignedTodayOrBrokeSign(rpg_data.daily || new Date(0));
-    const [signedToday, _] = hasSignedTodayOrBrokeSign(rpg_data.daily);
-    if (signedToday) return false;
+        let daily_times = typeof fresh_rpg_data.daily_times === "number" && fresh_rpg_data.daily_times > 0
+            ? fresh_rpg_data.daily_times
+            : 0;
+        daily_times++;
 
-    // if (brokeSign) daily_times = 0;
+        const amount = getReward(daily_times);
+        await fresh_rpg_data.add_money({
+            amount,
+            original_user: "系統",
+            target_user: user.toString(),
+            type: "每日簽到",
+        });
 
-    daily_times++;
+        let sign_msg_send_promise;
 
-    const amount = getReward(daily_times);
-    await rpg_data.add_money({
-        amount,
-        original_user: "系統",
-        target_user: user.toString(),
-        type: "每日簽到",
+        if (fresh_rpg_data.daily_msg) {
+            const emoji_calendar = await get_emoji("calendar", client);
+
+            const embed = new EmbedBuilder()
+                .setColor(embed_default_color)
+                .setTitle(`${emoji_calendar} | 每日簽到`)
+                .setDescription(`你連續簽到了 \`${daily_times}\` 天，獲得了\`${amount}$\``)
+                .setEmbedFooter(user.id);
+
+            sign_msg_send_promise = user.send({ embeds: [embed] })
+                .catch(error => {
+                    if (error?.code === 50007) return;
+                    throw error;
+                });
+        };
+
+        await Promise.all([
+            message.react("💰"),
+            fresh_rpg_data.setDailyInfo({
+                daily: new Date(),
+                daily_times,
+                daily_msg: fresh_rpg_data.daily_msg,
+            }),
+            sign_msg_send_promise || null,
+        ]);
+
+        return true;
     });
-
-    let sign_msg_send_promise;
-
-    if (rpg_data.daily_msg) {
-        const emoji_calendar = await get_emoji("calendar", client);
-
-        const embed = new EmbedBuilder()
-            .setColor(embed_default_color)
-            .setTitle(`${emoji_calendar} | 每日簽到`)
-            .setDescription(`你連續簽到了 \`${daily_times}\` 天，獲得了\`${amount}$\``)
-            .setEmbedFooter(user.id);
-
-        sign_msg_send_promise = user.send({ embeds: [embed] })
-            .catch(error => {
-                if (error?.code === 50007) return;
-                throw error;
-            });
-    };
-
-    await Promise.all([
-        message.react("💰"),
-        rpg_data.setDailyInfo({
-            daily: new Date(),
-            daily_times,
-            daily_msg: rpg_data.daily_msg,
-        }),
-        sign_msg_send_promise || null,
-    ]);
-
-    return true;
 };
 
 export const name = Events.MessageCreate;
@@ -142,6 +141,5 @@ export async function execute(client, message) {
 
     if (user.bot || !guild || !daily_sign_guildIDs.includes(guild.id)) return;
 
-    const rpg_data = await load_rpg_data(user.id);
-    await sign(rpg_data, message, client);
+    await sign(message, client);
 };

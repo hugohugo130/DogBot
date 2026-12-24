@@ -2895,46 +2895,47 @@ export async function execute(client, int) {
             case "daily": {
                 if (!guild) break;
 
-                const [emoji_calendar, rpg_data, prefix] = await Promise.all([
-                    get_emoji("calendar", client),
-                    load_rpg_data(user.id),
-                    firstPrefix(guild.id),
-                ]);
+                return await withLock("daily_sign", user.id, async () => {
+                    const [emoji_calendar, rpg_data, prefix] = await Promise.all([
+                        get_emoji("calendar", client),
+                        load_rpg_data(user.id),
+                        firstPrefix(guild.id),
+                    ]);
 
-                const before = rpg_data.daily_msg;
+                    const before = rpg_data.daily_msg;
 
-                const nowStatus = !before;
+                    const nowStatus = !before;
 
-                const changeToStatusText = nowStatus ? "開啟" : "關閉"
+                    const changeToStatusText = nowStatus ? "開啟" : "關閉"
 
-                const embed = new EmbedBuilder()
-                    .setColor(embed_sign_color)
-                    .setTitle(`${emoji_calendar} | 成功${changeToStatusText}簽到訊息`)
-                    .setDescription(
-                        nowStatus
-                            ? `當你到我們伺服器聊天簽到ㄉ時候，就會收到這個簽到訊息，如果要關閉這個訊息，請使用 \`${prefix}daily\` 或是點擊下方按鈕`
-                            : `很抱歉這個私訊造成你的困擾，如果要再次打開這個訊息，請使用 \`${prefix}daily\` 或是點擊下方按鈕`
-                    )
-                    .setEmbedFooter(interaction);
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_sign_color)
+                        .setTitle(`${emoji_calendar} | 成功${changeToStatusText}簽到訊息`)
+                        .setDescription(
+                            nowStatus
+                                ? `當你到我們伺服器聊天簽到ㄉ時候，就會收到這個簽到訊息，如果要關閉這個訊息，請使用 \`${prefix}daily\` 或是點擊下方按鈕`
+                                : `很抱歉這個私訊造成你的困擾，如果要再次打開這個訊息，請使用 \`${prefix}daily\` 或是點擊下方按鈕`
+                        )
+                        .setEmbedFooter(interaction);
 
-                const row =
-                    /** @type {ActionRowBuilder<ButtonBuilder>} */
-                    (new ActionRowBuilder()
-                        .addComponents(
-                            new ButtonBuilder() // 目前啟用，按按鈕就是停用: true -> enable
-                                .setCustomId(`daily|any|${nowStatus ? "disable" : "enable"}-dm`)
-                                .setLabel(`${nowStatus ? "不想" : "想"}收到機器犬的私訊ㄇ`)
-                                .setStyle(ButtonStyle.Secondary),
-                        ));
+                    const row =
+                        /** @type {ActionRowBuilder<ButtonBuilder>} */
+                        (new ActionRowBuilder()
+                            .addComponents(
+                                new ButtonBuilder() // 目前啟用，按按鈕就是停用: true -> enable
+                                    .setCustomId(`daily|any|${nowStatus ? "disable" : "enable"}-dm`)
+                                    .setLabel(`${nowStatus ? "不想" : "想"}收到機器犬的私訊ㄇ`)
+                                    .setStyle(ButtonStyle.Secondary),
+                            ));
 
-                await Promise.all([
-                    rpg_data.setDailyInfo({
-                        ...rpg_data.getDailyInfo(),
-                        daily_msg: nowStatus,
-                    }),
-                    interaction.reply({ embeds: [embed], components: [row], flags: MessageFlags.Ephemeral }),
-                ]);
-                break;
+                    await Promise.all([
+                        rpg_data.setDailyInfo({
+                            ...rpg_data.getDailyInfo(),
+                            daily_msg: nowStatus,
+                        }),
+                        interaction.reply({ embeds: [embed], components: [row], flags: MessageFlags.Ephemeral }),
+                    ]);
+                });
             }
             case "fightjob": {
                 if (!(interaction instanceof StringSelectMenuInteraction)) return;
