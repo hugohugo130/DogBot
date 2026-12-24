@@ -1153,7 +1153,7 @@ export async function execute(client, int) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 歐不!`)
-                            .setDescription(`你還差 \`${(rpg_data.money - amount).toLocaleString()}$\``)
+                            .setDescription(`你還差 \`${(amount - rpg_data.money).toLocaleString()}$\``)
                             .setEmbedFooter(interaction);
                         return await interaction.editReply({ embeds: [embed], components: [] });
                     };
