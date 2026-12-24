@@ -2186,6 +2186,17 @@ ${emoji_slash} 正在努力轉移部分功能的指令到斜線指令
             return await message.reply({ embeds: [embed] });
         };
 
+        const t_marry_info = t_rpg_data.getMarryInfo();
+        if (!marry.status && !t_marry_info.status) { // 雙方皆未婚，不能成為其中一人的小三
+            const embed = new EmbedBuilder()
+                .setColor(embed_error_color)
+                .setTitle(`${emoji_cross} | 你和對方都還沒結婚，不能成為其中一人的小三`)
+                .setEmbedFooter(message.author.id);
+
+            if (mode === 1) return { embeds: [embed] };
+            return await message.reply({ embeds: [embed] });
+        };
+
         const now = Date.now();
         await Promise.all([
             rpg_data.setThirdPartyInfo({
