@@ -83,6 +83,7 @@ import {
     autoEat_selectWantFeedBy,
     run_rpg_command,
     sell_data,
+    wrong_job_embed,
 } from "../../utils/rpg.ts";
 import {
     get_farm_info_embed,
@@ -1322,7 +1323,18 @@ export async function execute(client, int) {
                 break;
             }
             case "cancel": {
-                const [special = null] = otherCustomIDs;
+                const [special = null, ...args] = otherCustomIDs;
+
+                switch (special) {
+                    case "smelt": {
+                        const session_id = args[0];
+                        if (client.smelter_sessions.get(session_id)?.userId === user.id) {
+                            client.smelter_sessions.delete(session_id);
+                        };
+                        break;
+                    };
+                };
+
                 const emoji_cross = await get_emoji("crosS", client);
 
                 const embed = new EmbedBuilder()
@@ -1618,35 +1630,11 @@ export async function execute(client, int) {
             }
             case "smelter_smelt": {
                 return await withLock("smelt", user.id, async () => {
-                    const [item_id, amount, coal_amount, duration, output_amount, session_id] = otherCustomIDs;
+                    const [session_id] = otherCustomIDs;
 
-                    if (!item_exists(item_id)) throw new Error("Invalid Item");
-
-                    let [_, inventory, smelt_data, emoji_cross] = await Promise.all([
-                        interaction.deferUpdate(),
-                        load_inventory(user.id),
-                        load_smelt_data(user.id),
-                        get_emoji("crosS", client),
-                    ]);
-
-                    const smelt_recipe = smeltable_recipe.find(a => a.input.item === item_id);
-                    if (!smelt_recipe) {
-                        const error_embed = new EmbedBuilder()
-                            .setColor(embed_error_color)
-                            .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
-                            .setEmbedFooter(interaction);
-
-                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
-                    };
-
-                    // 確保所有數值都被正確解析為整數
-                    const parsedAmount = parseInt(amount);
-                    const parsedCoalAmount = parseInt(coal_amount);
-                    const parsedDuration = parseInt(duration);
-
-                    // 從全域變數中取得 item_need 資料
-                    const item_need = client.smelter_sessions.get(session_id);
-                    if (!item_need) {
+                    const session = client.smelter_sessions.get(session_id);
+                    if (!session) {
+                        const emoji_cross = await get_emoji("crosS", client);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 熔鍊會話已過期`)
@@ -1656,48 +1644,109 @@ export async function execute(client, int) {
                         return await interaction.editReply({ embeds: [embed], components: [] });
                     };
 
-                    // ==================檢查物品==================
-                    let item_missing = [];
+                    if (session.userId !== user.id) {
+                        const emoji_cross = await get_emoji("crosS", client);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 這不是你的熔鍊會話`)
+                            .setEmbedFooter(interaction);
 
-                    for (const need_item of item_need) {
-                        const current_item_id = need_item.item;
-                        const need_amount = need_item.amount;
-
-                        const not_enough_item = userHaveNotEnoughItems(inventory, current_item_id, need_amount);
-                        if (not_enough_item) item_missing.push(not_enough_item);
+                        return await interaction.editReply({ embeds: [embed], components: [] });
                     };
 
-                    if (item_missing.length > 0) {
-                        const embed = await notEnoughItemEmbed(item_missing, interaction, client);
+                    const [_, rpg_data, smelt_data, emoji_cross] = await Promise.all([
+                        interaction.deferUpdate(),
+                        load_rpg_data(user.id),
+                        load_smelt_data(user.id),
+                        get_emoji("crosS", client),
+                    ]);
 
-                        return await interaction.editReply({ embeds: [embed] });
+                    const [wrongJobEmbed, wrongJobRow] = await wrong_job_embed(rpg_data, "/smelt", user.id, interaction, client);
+                    if (wrongJobEmbed) {
+                        client.smelter_sessions.delete(session_id);
+                        return await interaction.editReply({ embeds: [wrongJobEmbed], components: wrongJobRow ? [wrongJobRow] : [] });
                     };
-                    // ==================檢查物品==================
-                    await Promise.all(
-                        item_need
-                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
-                    );
-
-                    const output_item_id = smelt_recipe.output;
-                    const end_time = Math.floor(Date.now() / 1000) + parsedDuration;
 
                     if (smelt_data.length >= smelter_slots) {
+                        client.smelter_sessions.delete(session_id);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.followUp({ embeds: [embed] });
+                        return await interaction.editReply({ embeds: [embed], components: [] });
                     };
+
+                    if (!item_exists(session.item_id)) {
+                        client.smelter_sessions.delete(session_id);
+                        throw new Error("Invalid Item");
+                    };
+
+                    const smelt_recipe = smeltable_recipe.find(a => a.input.item === session.item_id);
+                    if (!smelt_recipe || !Number.isSafeInteger(session.amount) || session.amount <= 0) {
+                        client.smelter_sessions.delete(session_id);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.editReply({ embeds: [embed], components: [] });
+                    };
+
+                    /** @type {{ item: import("../../utils/rpg.ts").ItemKey, amount: number }[]} */
+                    const expected_item_need = [
+                        { item: session.item_id, amount: smelt_recipe.input.amount * session.amount },
+                        { item: "coal", amount: Math.ceil(session.amount / 2) },
+                    ];
+
+                    const session_item_need = Array.isArray(session.item_need) ? session.item_need : [];
+                    const item_need_matches = (
+                        session_item_need.length === expected_item_need.length
+                        && expected_item_need.every(need => session_item_need.some(entry => entry.item === need.item && entry.amount === need.amount))
+                    );
+
+                    if (!item_need_matches) {
+                        client.smelter_sessions.delete(session_id);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 熔鍊會話無效`)
+                            .setDescription(`請重新執行熔鍊指令`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.editReply({ embeds: [embed], components: [] });
+                    };
+
+                    const inventory = await load_inventory(user.id);
+
+                    let item_missing = [];
+                    for (const need_item of expected_item_need) {
+                        const not_enough_item = userHaveNotEnoughItems(inventory, need_item.item, need_item.amount);
+                        if (not_enough_item) item_missing.push(not_enough_item);
+                    };
+
+                    if (item_missing.length > 0) {
+                        client.smelter_sessions.delete(session_id);
+                        const embed = await notEnoughItemEmbed(item_missing, interaction, client);
+
+                        return await interaction.editReply({ embeds: [embed], components: [] });
+                    };
+
+                    await Promise.all(
+                        expected_item_need
+                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
+                    );
+
+                    const output_item_id = smelt_recipe.output;
+                    const end_time = Math.floor(Date.now() / 1000) + 5 * 60 * session.amount;
 
                     smelt_data.push({
                         userId: user.id,
-                        item_id,
-                        amount: parsedAmount,
-                        coal_amount: parsedCoalAmount,
+                        item_id: session.item_id,
+                        amount: session.amount,
+                        coal_amount: Math.ceil(session.amount / 2),
                         end_time,
                         output_item_id,
-                        output_amount: parseInt(output_amount),
+                        output_amount: smelt_recipe.amount * session.amount,
                     });
 
                     const [emoji_furnace, __] = await Promise.all([
@@ -1705,7 +1754,6 @@ export async function execute(client, int) {
                         save_smelt_data(user.id, smelt_data),
                     ]);
 
-                    // 清理 session 資料
                     client.smelter_sessions.delete(session_id);
 
                     const embed = new EmbedBuilder()

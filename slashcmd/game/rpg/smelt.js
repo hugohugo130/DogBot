@@ -42,6 +42,9 @@ import {
     wait_for_client,
 } from "../../../utils/wait_for_client.js";
 import {
+    generateSessionId,
+} from "../../../utils/random.js";
+import {
     item_exists,
 } from "../../../cogs/rpg/msg_handler.js";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
@@ -105,7 +108,6 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
     };
 
     const input_amount = smelt_recipe.input.amount * amount;
-    const output_amount = smelt_recipe.amount * amount;
     const duration = 5 * 60 * amount;
     const coal_used = Math.ceil(amount / 2);
 
@@ -149,20 +151,22 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
 預估時間：\`${Math.floor(duration / 60)}\` 分鐘`)
         .setEmbedFooter(interaction);
 
-    // 生成一個簡短的識別碼
-    const session_id = `${userId}_${Date.now()}`;
+    const session_id = `${userId}_${generateSessionId(32)}`;
 
-    // 將 item_need 資料儲存在全域變數或快取中
-    client.smelter_sessions.set(session_id, item_need);
+    client.smelter_sessions.set(session_id, {
+        userId,
+        item_id,
+        amount,
+        item_need,
+    });
 
     const confirm_button = new ButtonBuilder()
-        // const [_, userId, item_id, amount, coal_amount, duration, output_amount, session_id] = interaction.customId.split("|");
-        .setCustomId(`smelter_smelt|${userId}|${item_id}|${input_amount}|${coal_used}|${duration}|${output_amount}|${session_id}`)
+        .setCustomId(`smelter_smelt|${userId}|${session_id}`)
         .setLabel("確認")
         .setStyle(ButtonStyle.Success);
 
     const cancel_button = new ButtonBuilder()
-        .setCustomId(`cancel|${userId}`)
+        .setCustomId(`cancel|${userId}|smelt|${session_id}`)
         .setLabel("取消")
         .setStyle(ButtonStyle.Danger);
 

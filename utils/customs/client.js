@@ -38,7 +38,11 @@ import {
  */
 
 /**
- * @typedef {{ item: ItemKey, amount: number }[]} SmelterSession
+ * @typedef SmelterSession
+ * @property {string} userId
+ * @property {ItemKey} item_id
+ * @property {number} amount
+ * @property {{ item: ItemKey, amount: number }[]} item_need
  */
 
 /**
