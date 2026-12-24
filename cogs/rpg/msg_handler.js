@@ -2582,8 +2582,12 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             return await message.reply({ embeds: [embed] });
         };
 
-        let eat_amount = safeCalculate(args[1]) || 1;
-        if (typeof eat_amount !== "number" || eat_amount < 1) {
+        const parsed_amount = safeCalculate(args[1]);
+        let feed_amount = parsed_amount === null
+            ? 1
+            : Math.floor(parsed_amount);
+
+        if (feed_amount < 1) {
             const embed = new EmbedBuilder()
                 .setColor(embed_error_color)
                 .setTitle(`${emoji_cross} | 錯誤的數量`)
@@ -2593,7 +2597,7 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             return await message.reply({ embeds: [embed] });
         };
 
-        if (eat_amount > inventory_food_amount) {
+        if (feed_amount > inventory_food_amount) {
             const embed = new EmbedBuilder()
                 .setColor(embed_error_color)
                 .setTitle(`${emoji_cross} | 你沒有那麼多的食物`)
@@ -2618,19 +2622,19 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
         };
 
         const extra_embeds = [];
-        let newadd = add * eat_amount;
+        let newadd = add * feed_amount;
         if ((t_rpg_data.hunger + newadd) > max_hunger) {
-            const old_amount = eat_amount;
+            const old_amount = feed_amount;
 
             const new_amount = Math.floor((max_hunger - t_rpg_data.hunger) / add);
             const new_newadd = add * new_amount;
 
             if (!force_eat) {
-                eat_amount = new_amount;
+                feed_amount = new_amount;
                 newadd = new_newadd;
             };
 
-            if (eat_amount < 1) {
+            if (feed_amount < 1) {
                 const embed = new EmbedBuilder()
                     .setColor(embed_error_color)
                     .setTitle(`${emoji_cross} | 他已經吃太飽了`)
@@ -2643,7 +2647,7 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             const embed = new EmbedBuilder()
                 .setColor(embed_error_color)
                 .setTitle(`${emoji_cross} | 他會吃太飽撐死!`)
-                .setDescription(`你想餵 \`${old_amount.toLocaleString()}\` 個 \`${food_name}\`\n但他最多只能吃掉 \`${eat_amount}\` 個 \`${food_name}\``)
+                .setDescription(`你想餵 \`${old_amount.toLocaleString()}\` 個 \`${food_name}\`\n但他最多只能吃掉 \`${feed_amount}\` 個 \`${food_name}\``)
                 .setEmbedFooter(original_user.id);
 
             if (force_eat) {
@@ -2655,9 +2659,20 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             extra_embeds.push(embed);
         };
 
+        try {
+            await inventory.subtract_item(food_id, feed_amount);
+        } catch {
+            const embed = new EmbedBuilder()
+                .setColor(embed_error_color)
+                .setTitle(`${emoji_cross} | 你沒有那麼多的食物`)
+                .setEmbedFooter(target_user.id);
+
+            if (mode === 1) return { embeds: [embed] };
+            return await message.reply({ embeds: [embed] });
+        };
+
         const [intimacy_added] = await Promise.all([
             add_random_intimacy(original_user.id, target_user.id, add),
-            inventory.subtract_item(food_id, eat_amount),
             t_rpg_data.add_hunger(newadd),
             set_partner_feed_time(target_user.id),
         ]);
@@ -2666,7 +2681,7 @@ ${emoji_nekoWave} 如果出現紅字 \`Invalid Form Body\` 的錯誤訊息
             .setColor(embed_default_color)
             .setTitle(`${emoji_drumstick} | 成功進食`)
             .setDescription(`
-你餵給 ${target_user.toString()} \`${eat_amount}\` 個 \`${food_name}\`，他的體力值增加到了 \`${t_rpg_data.hunger}\`
+你餵給 ${target_user.toString()} \`${feed_amount}\` 個 \`${food_name}\`，他的體力值增加到了 \`${t_rpg_data.hunger}\`
 -# 你與對方的親密度增加了 \`${intimacy_added}\` 點
 `)
             .setEmbedFooter(original_user.id);
