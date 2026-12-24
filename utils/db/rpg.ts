@@ -27,7 +27,7 @@ import {
     type TransactionsInfo,
 } from "../config.ts";
 import {
-    TABLES,
+    type SQLTable
 } from "./config.ts";
 import {
     food_data,
@@ -42,7 +42,7 @@ import {
 // #region [rpg_users]
 
 export async function load_rpg_data(userid: string): Promise<RPGData> {
-    const table_name = "rpg_users" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_users" as const satisfies SQLTable;
 
     const command = `
         SELECT *
@@ -51,11 +51,13 @@ export async function load_rpg_data(userid: string): Promise<RPGData> {
         LIMIT 1
     `;
 
+    type Row = Omit<import("./tables").RPGUsersSQLRow, "user_id">;
+
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<Row>(
         command,
         [userid],
-    ) as { rows: (Omit<import("./tables").RPGUsersSQLRow, "user_id">)[] };
+    );
 
     if (!rows.length) {
         const rpg_data = new RPGData(null, userid);
@@ -75,7 +77,7 @@ export async function load_rpg_data(userid: string): Promise<RPGData> {
 };
 
 export async function save_rpg_data(userid: string, rpg_data: RPGData): Promise<void> {
-    const table_name = "rpg_users" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_users" as const satisfies SQLTable;
 
     const command = `
         INSERT INTO ${table_name} (
@@ -176,7 +178,7 @@ export async function save_rpg_data(userid: string, rpg_data: RPGData): Promise<
 };
 
 export async function has_third_party(userid: string): Promise<boolean> {
-    const table_name = "rpg_users" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_users" as const satisfies SQLTable;
 
     const pool = getPool();
     const { rowCount } = await pool.query(`
@@ -198,7 +200,7 @@ export async function has_third_party(userid: string): Promise<boolean> {
  * 從 SQL 資料庫中 讀取 RPG 揹包資料
  */
 export async function load_inventory(userid: string): Promise<RPGInventory> {
-    const table_name = "inventory" as const satisfies typeof TABLES[number];
+    const table_name = "inventory" as const satisfies SQLTable;
 
     const command = `
         SELECT item_id, amount
@@ -207,10 +209,10 @@ export async function load_inventory(userid: string): Promise<RPGInventory> {
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<import("./tables").InventorySQLRow>(
         command,
         [userid],
-    ) as { rows: import("./tables").InventorySQLRow[] };
+    );
 
     const data = rows.reduce((acc, row) => {
         acc[row.item_id] = Number(row.amount); // 預設返回字符串
@@ -224,7 +226,7 @@ export async function load_inventory(userid: string): Promise<RPGInventory> {
  * 保存 RPG 揹包資料 到 SQL 資料庫
  */
 export async function save_inventory(userid: string, inventory: RPGInventory): Promise<void> {
-    const table_name = "inventory" as const satisfies typeof TABLES[number];
+    const table_name = "inventory" as const satisfies SQLTable;
 
     const command = `
         WITH deleted AS (
@@ -310,7 +312,7 @@ async function insertTransactionRecord(client: PoolClient, original_user: string
  * 從 SQL 資料庫中 讀取 RPG 交易資料
  */
 export async function load_transactions(userid: string, amount: number = 10): Promise<TransactionsInfo[]> {
-    const table_name = "rpg_transactions" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_transactions" as const satisfies SQLTable;
 
     const command = `
         SELECT created_at as "timestamp", original_user, target_user, type, amount
@@ -324,10 +326,10 @@ export async function load_transactions(userid: string, amount: number = 10): Pr
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<import("./tables").RPGTransactionsSQLRow>(
         command,
         [userid],
-    ) as { rows: import("./tables").RPGTransactionsSQLRow[] };
+    );
 
     return rows.map(row => ({
         ...row,
@@ -340,7 +342,7 @@ export async function load_transactions(userid: string, amount: number = 10): Pr
  * 增加一筆 RPG 交易資料 到 SQL 資料庫
  */
 export async function add_transaction(transaction: TransactionsInfo): Promise<void> {
-    const table_name = "rpg_transactions" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_transactions" as const satisfies SQLTable;
     const { timestamp, original_user, target_user, type, amount } = transaction;
 
     const command = `
@@ -521,7 +523,7 @@ export async function execute_system_sale({ user_id, item_id, amount, total_pric
  * 讀取某個冷卻 key 的最後執行時間
  */
 export async function load_cooldown(userid: string, cooldown_key: string): Promise<Date | null> {
-    const table_name = "rpg_cooldowns" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_cooldowns" as const satisfies SQLTable;
 
     const command = `
         SELECT last_run_at
@@ -531,10 +533,10 @@ export async function load_cooldown(userid: string, cooldown_key: string): Promi
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<import("./tables").RPGCooldownsSQLRow>(
         command,
         [userid, cooldown_key],
-    ) as { rows: import("./tables").RPGCooldownsSQLRow[] };
+    );
 
     return rows.length ? rows[0].last_run_at : null;
 };
@@ -543,7 +545,7 @@ export async function load_cooldown(userid: string, cooldown_key: string): Promi
  * 讀取所有冷卻的數據
  */
 export async function get_cooldowns(userid: string): Promise<Partial<Record<RPGCooldownKeys, Date>>> {
-    const table_name = "rpg_cooldowns" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_cooldowns" as const satisfies SQLTable;
 
     const command = `
         SELECT cooldown_key, last_run_at
@@ -552,10 +554,10 @@ export async function get_cooldowns(userid: string): Promise<Partial<Record<RPGC
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<import("./tables").RPGCooldownsSQLRow>(
         command,
         [userid],
-    ) as { rows: import("./tables").RPGCooldownsSQLRow[] };
+    );
 
     return rows.reduce((acc, cooldowns) => {
         acc[cooldowns.cooldown_key] = cooldowns.last_run_at;
@@ -567,7 +569,7 @@ export async function get_cooldowns(userid: string): Promise<Partial<Record<RPGC
  * 更新某個冷卻 key 的最後執行時間
  */
 export async function set_cooldown(userid: string, cooldown_key: string, last_run_at: Date): Promise<void> {
-    const table_name = "rpg_cooldowns" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_cooldowns" as const satisfies SQLTable;
 
     const command = `
         INSERT INTO ${table_name} (user_id, cooldown_key, last_run_at)
@@ -590,7 +592,7 @@ export async function set_cooldown(userid: string, cooldown_key: string, last_ru
 export async function try_claim_cooldown(userid: string, cooldown_key: string, cooldown_seconds: number): Promise<boolean> {
     if (!Number.isFinite(cooldown_seconds) || cooldown_seconds < 0) return false;
 
-    const table_name = "rpg_cooldowns" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_cooldowns" as const satisfies SQLTable;
 
     const command = `
         INSERT INTO ${table_name} (user_id, cooldown_key, last_run_at)
@@ -602,10 +604,10 @@ export async function try_claim_cooldown(userid: string, cooldown_key: string, c
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<{ last_run_at: Date }>(
         command,
         [userid, cooldown_key, Math.floor(cooldown_seconds)],
-    ) as { rows: unknown[] };
+    );
 
     return rows.length > 0;
 };
@@ -615,7 +617,7 @@ export async function try_claim_cooldown(userid: string, cooldown_key: string, c
 // #region [rpg_user_counts]
 
 export async function get_count(count_key: string, userid: string): Promise<number | null> {
-    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_counts" as const satisfies SQLTable;
 
     const command = `
         SELECT count_value
@@ -625,16 +627,16 @@ export async function get_count(count_key: string, userid: string): Promise<numb
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<{ count_value: number }>(
         command,
         [userid, count_key],
-    ) as { rows: { count_value: number }[] };
+    );
 
     return rows[0]?.count_value ?? null;
 };
 
 export async function set_count(userid: string, count_key: string, count: number) {
-    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_counts" as const satisfies SQLTable;
 
     const command = `
         INSERT INTO ${table_name} (user_id, count_key, count_value)
@@ -655,7 +657,7 @@ export async function set_count(userid: string, count_key: string, count: number
  * 原子增加計數，成功時回傳增加後的值。
  */
 export async function increment_count(userid: string, count_key: string): Promise<number> {
-    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_counts" as const satisfies SQLTable;
 
     const command = `
         INSERT INTO ${table_name} (user_id, count_key, count_value)
@@ -666,10 +668,10 @@ export async function increment_count(userid: string, count_key: string): Promis
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<{ count_value: number }>(
         command,
         [userid, count_key],
-    ) as { rows: { count_value: number }[] };
+    );
 
     return rows[0]?.count_value ?? 0;
 };
@@ -678,7 +680,7 @@ export async function increment_count(userid: string, count_key: string): Promis
  * 讀取使用者的所有計數
  */
 export async function load_user_counts(userid: string): Promise<Record<string, number>> {
-    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_counts" as const satisfies SQLTable;
 
     const command = `
         SELECT count_key, count_value
@@ -687,10 +689,10 @@ export async function load_user_counts(userid: string): Promise<Record<string, n
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<import("./tables").RPGUserCountsSQLRow>(
         command,
         [userid],
-    ) as { rows: import("./tables.ts").RPGUserCountsSQLRow[] };
+    );
 
     return rows.reduce((acc, row) => {
         acc[row.count_key] = Number(row.count_value);
@@ -702,7 +704,7 @@ export async function load_user_counts(userid: string): Promise<Record<string, n
  * 保存使用者的所有計數
  */
 export async function save_user_counts(userid: string, counts: Record<string, number>): Promise<void> {
-    const table_name = "rpg_user_counts" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_counts" as const satisfies SQLTable;
 
     const command = `
         WITH deleted AS (
@@ -737,7 +739,7 @@ export async function save_user_counts(userid: string, counts: Record<string, nu
  * 讀取使用者的隱私設定
  */
 export async function load_user_privacy(userid: string): Promise<string[]> {
-    const table_name = "rpg_user_privacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_privacy" as const satisfies SQLTable;
 
     const command = `
         SELECT privacy_key
@@ -746,10 +748,10 @@ export async function load_user_privacy(userid: string): Promise<string[]> {
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<RPGUserPrivacySQLRow>(
         command,
         [userid],
-    ) as { rows: RPGUserPrivacySQLRow[] };
+    );
 
     return rows.map(row => row.privacy_key);
 };
@@ -758,7 +760,7 @@ export async function load_user_privacy(userid: string): Promise<string[]> {
  * 保存使用者的隱私設定
  */
 export async function save_user_privacy(userid: string, privacy: string[]): Promise<void> {
-    const table_name = "rpg_user_privacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_privacy" as const satisfies SQLTable;
 
     const client = await connectPool();
     await client.begin();
@@ -797,7 +799,7 @@ export async function save_user_privacy(userid: string, privacy: string[]): Prom
  * 刪除使用者的所有隱私設定
  */
 export async function delete_user_privacy(userid: string): Promise<void> {
-    const table_name = "rpg_user_privacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_privacy" as const satisfies SQLTable;
 
     const command = `
         DELETE FROM ${table_name}
@@ -812,7 +814,7 @@ export async function delete_user_privacy(userid: string): Promise<void> {
 };
 
 export async function in_privacy(userid: string, key: RPGPrivacy): Promise<boolean> {
-    const table_name = "rpg_user_privacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_user_privacy" as const satisfies SQLTable;
 
     const command = `
         SELECT EXISTS (
@@ -891,12 +893,12 @@ async function _removeAutoEatTx(client: PoolClient, userid: string, itemid: stri
  * - newOrder 有、DB 沒有 → 依 newOrder 順序追加到最後
  * - 已在 DB 且也在 newOrder → 原地保留（不重排，因為 add 只追加到最後）
  */
-export async function syncAutoEatOrder(userid: string, newOrder: import("../rpg").FoodKey[]): Promise<{ added: import("../rpg").FoodKey[]; removed: import("../rpg").FoodKey[]; }> {
+export async function syncAutoEatOrder(userid: string, newOrder: FoodKey[]): Promise<{ added: FoodKey[]; removed: FoodKey[]; }> {
     // 1. 去重（避免 UNIQUE(user_id, item_id) 撞）
     //    Set 保序：以第一次出現為準
     const dedupedNew = [...new Set(newOrder)];
 
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
     const client = await connectPool();
 
     await client.init(table_name);
@@ -938,8 +940,8 @@ export async function syncAutoEatOrder(userid: string, newOrder: import("../rpg"
     });
 }
 
-export async function getAutoEatOrder(userid: string): Promise<import("../rpg").FoodKey[]> {
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+export async function getAutoEatOrder(userid: string): Promise<FoodKey[]> {
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
 
     const command = `
         SELECT item_id
@@ -949,15 +951,15 @@ export async function getAutoEatOrder(userid: string): Promise<import("../rpg").
     `;
 
     const pool = getPool();
-    const { rows } = await pool.query(
+    const { rows } = await pool.query<{ item_id: FoodKey }>(
         command,
         [userid],
-    ) as { rows: { item_id: import("../rpg").FoodKey }[] };
+    );
 
     return rows.map((row) => row.item_id);
 };
 
-export async function hasAutoEat(userid: string, itemid: import("../rpg").FoodKey): Promise<boolean> {
+export async function hasAutoEat(userid: string, itemid: FoodKey): Promise<boolean> {
     const command = `
         SELECT 1
         FROM rpg_auto_eat
@@ -974,8 +976,8 @@ export async function hasAutoEat(userid: string, itemid: import("../rpg").FoodKe
     return !!rowCount;
 };
 
-export async function addAutoEat(userid: string, itemid: import("../rpg").FoodKey): Promise<boolean> {
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+export async function addAutoEat(userid: string, itemid: FoodKey): Promise<boolean> {
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
     const client = await connectPool();
 
     await client.init(table_name);
@@ -988,8 +990,8 @@ export async function addAutoEat(userid: string, itemid: import("../rpg").FoodKe
     });
 };
 
-export async function removeAutoEat(userid: string, itemid: import("../rpg").FoodKey): Promise<boolean> {
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+export async function removeAutoEat(userid: string, itemid: FoodKey): Promise<boolean> {
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
     const client = await connectPool();
 
     await client.init(table_name);
@@ -1013,7 +1015,7 @@ export async function removeAutoEat(userid: string, itemid: import("../rpg").Foo
  * Returns: Modified?
  */
 export async function reorderAutoEat(userid: string, itemid: string, position: number): Promise<boolean> {
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
     const client = await connectPool();
 
     await client.init(table_name);
@@ -1093,8 +1095,8 @@ export async function reorderAutoEat(userid: string, itemid: string, position: n
 /**
  * 整份覆寫自動進食順序
  */
-export async function setAutoEatOrder(userid: string, foodKeys: import("../rpg").FoodKey[]): Promise<void> {
-    const table_name = "rpg_auto_eat" as const satisfies typeof TABLES[number];
+export async function setAutoEatOrder(userid: string, foodKeys: FoodKey[]): Promise<void> {
+    const table_name = "rpg_auto_eat" as const satisfies SQLTable;
 
     // 應用層去重：保留第一次出現的位置（避免 (user_id, item_id) UNIQUE 衝突）
     const seen = new Set();
@@ -1145,7 +1147,7 @@ export interface Intimacy {
 };
 
 export async function load_partner(userid: string): Promise<RPGPartner> {
-    const table_name = "rpg_partner" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_partner" as const satisfies SQLTable;
 
     const pool = getPool();
     const { rows } = await pool.query<RPGPartnerSQLRow>(`
@@ -1160,7 +1162,7 @@ export async function load_partner(userid: string): Promise<RPGPartner> {
 };
 
 export async function set_partner_feed_time(userid: string): Promise<void> {
-    const table_name = "rpg_partner" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_partner" as const satisfies SQLTable;
 
     const pool = getPool();
     await pool.query(`
@@ -1180,7 +1182,7 @@ function orderPair(a: string, b: string): [string, string] {
 };
 
 export async function get_intimacy(userA: string, userB: string): Promise<Intimacy> {
-    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_intimacy" as const satisfies SQLTable;
 
     if (userA === userB) throw new Error("two users must be different");
 
@@ -1213,7 +1215,7 @@ export async function set_intimacy(
     userB: string,
     intimacy: Intimacy,
 ): Promise<void> {
-    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_intimacy" as const satisfies SQLTable;
 
     if (userA === userB) {
         throw new Error("Cannot set intimacy with self");
@@ -1274,7 +1276,7 @@ export async function get_intimacies_with(
     userId: string,
     otherIds: string[],
 ): Promise<Map<string, Intimacy>> {
-    const table_name = "rpg_intimacy" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_intimacy" as const satisfies SQLTable;
 
     const result = new Map<string, Intimacy>();
     if (!otherIds.length) return result;
@@ -1320,7 +1322,7 @@ export async function load_feed_settings(
     userid: string,
     setting_type?: FeedSettingType,
 ): Promise<string[]> {
-    const table_name = "rpg_feed_settings" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_feed_settings" as const satisfies SQLTable;
     let command = `
         SELECT target_id
         FROM ${table_name}
@@ -1334,7 +1336,7 @@ export async function load_feed_settings(
     };
 
     const pool = getPool();
-    const { rows } = await pool.query(command, params) as { rows: RPGFeedSettingsSQLRow[] };
+    const { rows } = await pool.query<RPGFeedSettingsSQLRow>(command, params);
     return rows.map(r => r.target_id);
 };
 
@@ -1343,7 +1345,7 @@ export async function set_feed_settings(
     setting_type: FeedSettingType,
     target_ids: string[],
 ): Promise<void> {
-    const table_name = "rpg_feed_settings" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_feed_settings" as const satisfies SQLTable;
     const client = await connectPool();
 
     try {
@@ -1381,7 +1383,7 @@ export async function add_feed_setting(
     setting_type: FeedSettingType,
     target_id: string,
 ): Promise<boolean> {
-    const table_name = "rpg_feed_settings" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_feed_settings" as const satisfies SQLTable;
 
     const pool = getPool();
     const { rowCount } = await pool.query(`
@@ -1401,7 +1403,7 @@ export async function remove_feed_setting(
     setting_type: FeedSettingType,
     target_id: string,
 ): Promise<boolean> {
-    const table_name = "rpg_feed_settings" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_feed_settings" as const satisfies SQLTable;
 
     const pool = getPool();
     const { rowCount } = await pool.query(`
@@ -1420,7 +1422,7 @@ export async function remove_whole_feed_setting(
     userid: string,
     target_id: string,
 ): Promise<boolean> {
-    const table_name = "rpg_feed_settings" as const satisfies typeof TABLES[number];
+    const table_name = "rpg_feed_settings" as const satisfies SQLTable;
 
     const pool = getPool();
     const { rowCount } = await pool.query(`
