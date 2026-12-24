@@ -957,6 +957,19 @@ async function checkThirdPartyWanna(a, b, interaction = null, client = global._c
     return null;
 };
 
+/**
+ * Delete all gbmi sessions linked to a cook session.
+ * @param {DogClient} client
+ * @param {string} cookSessionId
+ */
+function deleteGbmiSessionsForCook(client, cookSessionId) {
+    for (const [gbmiSessionId, gbmiSession] of client.gbmi_sessions.entries()) {
+        if (gbmiSession?.cookSessionId === cookSessionId) {
+            client.gbmi_sessions.delete(gbmiSessionId);
+        };
+    };
+};
+
 export const name = Events.InteractionCreate;
 
 /**
@@ -2801,6 +2814,7 @@ export async function execute(client, int) {
                     const section = new SectionBuilder()
                         .addTextDisplayComponents(textDisplay)
 
+                    deleteGbmiSessionsForCook(client, sessionId);
                     await Promise.all([
                         client.cook_sessions.delete(sessionId),
                         interaction.safeUpdate({ components: [section] }),
@@ -2823,6 +2837,7 @@ export async function execute(client, int) {
 
                     const output_item = recipe.output;
 
+                    deleteGbmiSessionsForCook(client, sessionId);
                     await Promise.all([
                         inventory.add_item(output_item, amount),
                         client.cook_sessions.delete(sessionId),
@@ -2865,6 +2880,28 @@ export async function execute(client, int) {
                     return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
                 };
 
+                const linkedCookSession = session.cookSessionId
+                    ? client.cook_sessions.get(session.cookSessionId)
+                    : undefined;
+                if (!linkedCookSession) {
+                    client.gbmi_sessions.delete(session_id);
+                    const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
+
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_error_color)
+                        .setTitle(`${emoji_cross} | 退回失敗`)
+                        .setDescription(`${emoji_panic} 會話已過期`)
+                        .setEmbedFooter(interaction);
+
+                    return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                };
+
+                // 先執行失效處理：移除此 gbmi 工作階段、關聯的 cook 工作階段，
+                // 以及所有其他關聯至同一 cook 嘗試的 gbmi 工作階段。 
+                // 下方的退款仍會使用先前已擷取的 item_needed payload。
+                deleteGbmiSessionsForCook(client, session.cookSessionId);
+                client.cook_sessions.delete(session.cookSessionId);
+
                 const items = session.item_needed
                     .map(item => {
                         const name = get_id_of_name(item.item);
@@ -2886,7 +2923,12 @@ export async function execute(client, int) {
                     ...items.map(({ name, amount }) => inventory.add_item(name, amount)),
                 ]);
 
-                const textDisplay = new TextDisplayBuilder().setContent(`** ${emoji_check} | 成功取回 ${items.map(item => `${item.amount} 個 ${get_name_of_id(item.name)}`).join(", ")} ** `);
+                const itemsStr = items
+                    .map(({ name, amount }) => `${amount} 個 ${get_name_of_id(name)}`)
+                    .join(", ");
+
+                const textDisplay = new TextDisplayBuilder()
+                    .setContent(`** ${emoji_check} | 成功取回 ${itemsStr} ** `);
 
                 await interaction.followUp({ components: [textDisplay], flags: MessageFlags.IsComponentsV2 });
 

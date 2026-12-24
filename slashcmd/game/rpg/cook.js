@@ -62,6 +62,7 @@ export async function getCookingContainer(inputed_foods, item_needed, userId, se
     client.gbmi_sessions.set(gbmi_session_id, {
         userId,
         item_needed,
+        cookSessionId: sessionId,
     });
 
     const cookButton = new ButtonBuilder()

@@ -56,6 +56,7 @@ import {
  * @typedef GbmiSession
  * @property {{ item: ItemKey, amount: number }[]} item_needed
  * @property {string} userId
+ * @property {string} cookSessionId
  */
 
 class DogClient extends Client {
