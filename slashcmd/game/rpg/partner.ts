@@ -260,6 +260,19 @@ export const partnerSlash: Slash = {
                 "zh-CN": "查询目前的伙伴信息",
                 "zh-TW": "查詢目前的夥伴資訊",
             })
+            .addUserOption(option =>
+                option.setName("user")
+                    .setNameLocalizations({
+                        "zh-CN": "用户",
+                        "zh-TW": "使用者",
+                    })
+                    .setDescription("The user to look up")
+                    .setDescriptionLocalizations({
+                        "zh-CN": "要查询的用户",
+                        "zh-TW": "要查詢的使用者",
+                    })
+                    .setRequired(false),
+            ),
         )
         .addSubcommand(new SlashCommandSubcommandBuilder() // leave
             .setName("leave")
@@ -381,6 +394,26 @@ export const partnerSlash: Slash = {
             }
             case "info": {
                 const target_user = options.getUser("user", false) ?? user;
+
+                if (target_user.id !== user.id) {
+                    const privacy = await load_user_privacy(target_user.id);
+                    if (!privacy.includes(RPGPrivacy.Partner)) {
+                        const [
+                            emoji_cross,
+                            prefix,
+                        ] = await Promise.all([
+                            get_emoji("crosS", client),
+                            firstPrefix(guild?.id),
+                        ] as const);
+
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 你不能查看 ${escapeMarkdown(target_user.username)} 的夥伴資訊`)
+                            .setDescription(`對方可以使用 \`${prefix}privacy\` 來公開他的夥伴資訊`)
+                            .setEmbedFooter(interaction);
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                    };
+                };
 
                 const partner = await load_partner(target_user.id);
 
