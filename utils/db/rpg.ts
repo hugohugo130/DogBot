@@ -1248,28 +1248,67 @@ export async function add_random_intimacy(
     userB: string,
     food_hunger: ValueOf<typeof food_data>,
 ): Promise<number> {
-    const [min, maxInclusive] = random_intimacy_range;
+    const table_name = "rpg_intimacy" as const satisfies SQLTable;
 
-    const intimacy = await get_intimacy(userA, userB);
-    const { lvl, xp: current_xp } = intimacy;
-    const randomXP = randint(min, maxInclusive);
-    const xpToAdd = (
-        base_intimacy_xp +
-        randomXP +
-        (intimacy_xp_boost_food * (Number(food_hunger) || 0)) +
-        (intimacy_xp_boost_lvl * lvl)
-    );
-
-    intimacy.xp = current_xp + xpToAdd;
-    while (true) {
-        const upgradeReq = get_upgrade_xp_amount(intimacy.lvl);
-        if (intimacy.xp < upgradeReq) break;
-        intimacy.xp -= upgradeReq;
-        intimacy.lvl += 1;
+    if (userA === userB) {
+        throw new Error("Cannot add intimacy with self");
     };
 
-    await set_intimacy(userA, userB, intimacy);
-    return xpToAdd;
+    const [low, high] = orderPair(userA, userB);
+    const client = await connectPool();
+
+    await client.init(table_name);
+    return await client.withTransaction(async () => {
+        // 鎖定此配對，序列化同一配對的親密度增量，避免 RMW 競爭造成 lost update
+        await client.query(
+            "SELECT pg_advisory_xact_lock(hashtext($1)::int)",
+            [`rpg_intimacy:${low}:${high}`],
+        );
+
+        const { rows } = await client.query<{
+            intimacy_lvl: number;
+            intimacy_xp: number;
+        }>(`
+            SELECT intimacy_lvl, intimacy_xp
+            FROM ${table_name}
+            WHERE user_id_low = $1::bigint AND user_id_high = $2::bigint
+            LIMIT 1
+        `, [low, high],
+        );
+
+        const row = rows[0];
+        const lvl = row ? Number(row.intimacy_lvl) : 0;
+        const current_xp = row ? Number(row.intimacy_xp) : 0;
+
+        const [min, maxInclusive] = random_intimacy_range;
+        const randomXP = randint(min, maxInclusive);
+        const xpToAdd = (
+            base_intimacy_xp +
+            randomXP +
+            (intimacy_xp_boost_food * (Number(food_hunger) || 0)) +
+            (intimacy_xp_boost_lvl * lvl)
+        );
+
+        let new_lvl = lvl;
+        let new_xp = current_xp + xpToAdd;
+        while (true) {
+            const upgradeReq = get_upgrade_xp_amount(new_lvl);
+            if (new_xp < upgradeReq) break;
+            new_xp -= upgradeReq;
+            new_lvl += 1;
+        };
+
+        await client.query(`
+            INSERT INTO ${table_name} (user_id_low, user_id_high, intimacy_lvl, intimacy_xp)
+            VALUES ($1::bigint, $2::bigint, $3::smallint, $4::integer)
+            ON CONFLICT (user_id_low, user_id_high)
+            DO UPDATE SET   intimacy_lvl = EXCLUDED.intimacy_lvl,
+                            intimacy_xp  = EXCLUDED.intimacy_xp
+        `, [low, high, new_lvl, new_xp],
+        );
+
+        return xpToAdd;
+    });
 };
 
 export async function get_intimacies_with(
