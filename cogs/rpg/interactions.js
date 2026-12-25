@@ -161,8 +161,12 @@ import {
     RPGPartner,
 } from "../../utils/db/tables.ts";
 import {
+    getMusicPlayerLimitEmbed,
     getPlayBatchModal,
-    isValidMode,
+    getPlayBatchVoiceChannel,
+    isMusicPlayerLimitReached,
+    isPlayBatchCacheExpired,
+    isValidPlayBatchMode,
 } from "../../slashcmd/music/playbatch.ts";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 import DogClient from "../../utils/customs/client.js";
@@ -2423,6 +2427,13 @@ export async function execute(client, int) {
                     || !(interaction instanceof StringSelectMenuInteraction)
                 ) break;
 
+                if (isMusicPlayerLimitReached()) {
+                    return await interaction.reply({
+                        embeds: [await getMusicPlayerLimitEmbed(client, interaction)],
+                        flags: MessageFlags.Ephemeral,
+                    });
+                };
+
                 // 下拉式選單
                 await interaction.deferUpdate();
 
@@ -2767,11 +2778,43 @@ export async function execute(client, int) {
 
                     case "playbatch_continue": {
                         const [mode, total_amount_str, current_str = "0", sessionID] = args;
-                        if (!isValidMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
+                        if (!isValidPlayBatchMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
 
                         if (!mode || !total_amount_str || !sessionID) throw new Error("Not enough args");
                         const current = parseInt(current_str) || 0;
                         const total_amount = parseInt(total_amount_str) || 0;
+
+                        const playbatchCache = mode === "url"
+                            ? client.music_playbatch_cache_url
+                            : client.music_playbatch_cache_file;
+                        const requestedCache = playbatchCache.get(sessionID);
+
+                        // 合法情況下 user.id 和 requestedCache.owner 是一樣的
+                        // 所以這種情況只能是非法狀態
+                        if (requestedCache && requestedCache.owner !== user.id) throw new Error("Invalid user");
+
+                        if (!requestedCache || isPlayBatchCacheExpired(requestedCache)) {
+                            playbatchCache.delete(sessionID);
+                            const emoji_cross = await get_emoji("crosS", client);
+
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 會話已過期`)
+                                .setEmbedFooter(interaction);
+
+                            await interaction.safeUpdate({ content: "", embeds: [embed], components: [] });
+
+                            break;
+                        };
+
+                        if (!getPlayBatchVoiceChannel(interaction)) {
+                            await interaction.safeUpdate({
+                                content: "",
+                                embeds: [await youHaveToJoinVC_Embed(interaction, client)],
+                                components: [],
+                            });
+                            break;
+                        };
 
                         const modal = getPlayBatchModal(mode, total_amount, current, sessionID);
                         await interaction.showModal(modal);
@@ -2781,19 +2824,16 @@ export async function execute(client, int) {
                     case "playbatch_cancel": {
                         const [mode, sessionID] = args;
                         if (!mode || !sessionID) throw new Error("Not enough args");
-                        if (!isValidMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
+                        if (!isValidPlayBatchMode(mode)) throw new Error(`Invalid Mode: ${mode}`);
 
-                        switch (mode) {
-                            case "url": {
-                                client.music_playbatch_cache_url.delete(sessionID);
-                                break;
-                            }
+                        const playbatchCache = mode === "url"
+                            ? client.music_playbatch_cache_url
+                            : client.music_playbatch_cache_file;
+                        const requestedCache = playbatchCache.get(sessionID);
 
-                            case "file": {
-                                client.music_playbatch_cache_file.delete(sessionID);
-                                break;
-                            }
-                        }
+                        if (requestedCache && requestedCache.owner !== user.id) throw new Error("Invalid user");
+
+                        playbatchCache.delete(sessionID);
                         const emoji_cross = await get_emoji("crosS", client);
 
                         const embed = new EmbedBuilder()

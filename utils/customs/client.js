@@ -26,6 +26,7 @@ import {
 
 /** @import { ItemKey, FoodKey } from "../rpg.ts" */
 /** @import { ClientEvents } from "discord.js" */
+/** @import { PlayBatchCache } from "../../slashcmd/music/playbatch.ts" */
 
 /**
  * @typedef OvenBakeSession
@@ -139,11 +140,11 @@ class DogClient extends Client {
         this.counting_warning_cooldown = new Collection();
 
         //                   SessionID
-        /** @type {Collection<string, import("../../slashcmd/music/playbatch.ts").PlayBatchCache>} */
+        /** @type {Collection<string, PlayBatchCache>} */
         this.music_playbatch_cache_url = new Collection();
 
         //                   SessionID
-        /** @type {Collection<string, import("../../slashcmd/music/playbatch.ts").PlayBatchCache>} */
+        /** @type {Collection<string, PlayBatchCache>} */
         this.music_playbatch_cache_file = new Collection();
 
 
@@ -151,11 +152,12 @@ class DogClient extends Client {
         this.name = BotName; // will be set when the client is ready and BotName is not set
 
         /**
-         * @type {{ rpg_handler: Set<string>, rpg_button: Set<string> }}
+         * @type {{ rpg_handler: Set<string>, rpg_button: Set<string>, playbatch: Set<string> }}
          */
         this.lock = {
             rpg_handler: new Set(),
             rpg_button: new Set(),
+            playbatch: new Set(),
         };
 
         /** @type {Collection<keyof ClientEvents, Set<(...args: unknown[]) => unknown>>} */

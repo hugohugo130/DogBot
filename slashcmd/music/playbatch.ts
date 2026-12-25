@@ -1,23 +1,90 @@
 import {
     FileUploadBuilder,
+    GuildMember,
     LabelBuilder,
+    MessageFlags,
     ModalBuilder,
     SlashCommandBuilder,
+    StageChannel,
     TextInputBuilder,
     TextInputStyle,
+    type Interaction,
     type Snowflake,
 } from "discord.js";
+import {
+    getVoiceConnection,
+} from "@discordjs/voice";
 
 import type {
     Slash,
 } from "../../utils/types.d.ts";
+import type DogClient from "../../utils/customs/client.js";
 import {
+    getPlayingPlayers,
     MusicTrack,
+    youHaveToJoinVC_Embed,
 } from "../../utils/music/music.js";
+import {
+    get_emoji,
+} from "../../utils/rpg.ts";
+import {
+    embed_error_color,
+    musicPlayingPlayerLimit,
+} from "../../utils/config.ts";
+import EmbedBuilder from "../../utils/customs/embedBuilder.js";
+
+/**
+ * @returns Whether the global music player limit has been reached
+ */
+export function isMusicPlayerLimitReached(): boolean {
+    return getPlayingPlayers().size >= musicPlayingPlayerLimit;
+};
+
+/**
+ * @param client
+ * @param interaction
+ * @returns An embed explaining that the music player limit has been reached
+ */
+export async function getMusicPlayerLimitEmbed(
+    client: DogClient,
+    interaction: Interaction,
+) {
+    const emoji_cross = await get_emoji("crosS", client);
+
+    return new EmbedBuilder()
+        .setColor(embed_error_color)
+        .setTitle(`${emoji_cross} | 無法播放`)
+        .setDescription(`正在播放音樂的播放器數量已達到限制 (${musicPlayingPlayerLimit} 個)`)
+        .setEmbedFooter(interaction);
+};
 
 export interface PlayBatchCache {
     owner: Snowflake,
-    tracks: MusicTrack[]
+    tracks: MusicTrack[],
+    updatedAt: number
+};
+
+export const playbatchCacheTTL = 2 * 60 * 60 * 1000;
+
+export function isPlayBatchCacheExpired(cache: PlayBatchCache | null | undefined): boolean {
+    if (!cache || typeof cache.updatedAt !== "number") return true;
+    return Date.now() - cache.updatedAt > playbatchCacheTTL;
+};
+
+export function getPlayBatchVoiceChannel(interaction: Interaction): unknown {
+    const guildId = interaction.guildId ?? interaction.guild?.id;
+    if (!guildId) return null;
+
+    const channel = (interaction.member instanceof GuildMember && interaction.member?.voice?.channel) || null;
+
+    if (!channel || !channel.joinable || channel instanceof StageChannel || !channel.speakable || !channel.id) return null;
+
+    const voiceConnection = getVoiceConnection(guildId);
+    if (voiceConnection?.joinConfig?.channelId && voiceConnection.joinConfig.channelId !== channel.id) {
+        return null;
+    };
+
+    return channel;
 };
 
 // 每個 Modal 最多 5 個 Components
@@ -37,7 +104,7 @@ const supported_mode = [
     "file"
 ] as const;
 
-export function isValidMode(str: string): str is Mode {
+export function isValidPlayBatchMode(str: string): str is Mode {
     return supported_mode.some(e => e === str);
 };
 
@@ -148,7 +215,7 @@ export const PlayBatchSlash: Slash<["guild"]> = {
                             "zh-CN": "链接",
                             "zh-TW": "連結"
                         },
-                        value: "url",
+                        value: "url" as const satisfies Mode,
                     },
                     { // File (file)
                         name: "File",
@@ -156,7 +223,7 @@ export const PlayBatchSlash: Slash<["guild"]> = {
                             "zh-CN": "文件",
                             "zh-TW": "檔案"
                         },
-                        value: "file",
+                        value: "file" as const satisfies Mode,
                     },
                 )
                 .setRequired(true)
@@ -179,11 +246,25 @@ export const PlayBatchSlash: Slash<["guild"]> = {
     allowedContext: ["guild"],
     stage: "beta",
 
-    async execute(interaction) {
+    async execute(interaction, client) {
         const { options } = interaction;
 
         const mode = options.getString("mode", true) as Mode;
         const amount = options.getInteger("amount", false) ?? 2;
+
+        if (!getPlayBatchVoiceChannel(interaction)) {
+            return await interaction.reply({
+                embeds: [await youHaveToJoinVC_Embed(interaction, client)],
+                flags: MessageFlags.Ephemeral,
+            });
+        };
+
+        if (isMusicPlayerLimitReached()) {
+            return await interaction.reply({
+                embeds: [await getMusicPlayerLimitEmbed(client, interaction)],
+                flags: MessageFlags.Ephemeral,
+            });
+        };
 
         const modal = getPlayBatchModal(mode, amount);
 

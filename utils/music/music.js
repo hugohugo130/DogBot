@@ -666,15 +666,31 @@ class MusicQueue {
     /**
      * @param {MusicTrack[]} tracks
      * @param {boolean} [playifPossible]
+     * @returns {Promise<number>} number of tracks added
      */
     async addTracks(tracks, playifPossible = false) {
+        let added = 0;
         for (const track of tracks) {
-            if (playifPossible) {
-                await this.addOrPlay(track);
+            if (playifPossible && !this.playing && !this.play_lock) {
+                try {
+                    const result = await this.play(track);
+                    if (result) {
+                        added++;
+                        continue;
+                    };
+                } catch {
+                    // 回退到加入隊列
+                };
+
+                this.addTrack(track);
+                added++;
             } else {
                 this.addTrack(track);
+                added++;
             };
         };
+
+        return added;
     };
 
     /**
