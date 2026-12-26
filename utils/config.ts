@@ -126,6 +126,7 @@ export interface MusicStatus {
     queue: MusicTrackData[];
     loopStatus: number;
     paused: boolean;
+    is247?: boolean;
 };
 
 // #endregion [interfaces]

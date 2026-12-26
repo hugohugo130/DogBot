@@ -50,6 +50,7 @@ async function saveAllMusicStates() {
                 queue: queue.tracks.map(track => track.toJSON()),
                 loopStatus: queue.loopStatus,
                 paused: queue.isPaused(),
+                is247: queue.is247,
             };
 
             allMusicData[guildId] = state;
@@ -143,6 +144,7 @@ async function restoreAllMusicStates(client) {
 
         queue.setConnection(connection);
         queue.setLoopStatus(state.loopStatus);
+        if (state.is247) queue.set247(true);
 
         for (const trackData of state.queue) {
             const queue_track = new MusicTrack(trackData);

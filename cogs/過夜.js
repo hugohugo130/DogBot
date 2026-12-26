@@ -51,6 +51,7 @@ const execute = async function (client) {
 
             queue.setVoiceChannel(voiceChannel);
             queue.setConnection(connection);
+            queue.set247(true);
 
             logger.info(`✅ Joined voice channel ${voiceChannel.name}`);
         } catch {

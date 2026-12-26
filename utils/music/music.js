@@ -244,6 +244,20 @@ const fileStreamType = {
     "audio/opus": StreamType.Opus,
 };
 
+/**
+ * 只保留串流解析實際需要的 transcodings，丟棄 user / publisher_metadata 等大物件。
+ * @param {unknown} value
+ * @returns {{ media: { transcodings: unknown[] } } | null}
+ */
+function projectSoundCloudTrack(value) {
+    if (!value || typeof value !== "object") return null;
+
+    const transcodings = (/** @type {{ media?: { transcodings?: unknown } }} */ (value)).media?.transcodings;
+    if (!Array.isArray(transcodings) || !transcodings.length) return null;
+
+    return { media: { transcodings: [...transcodings] } };
+};
+
 class MusicTrack {
     /**
      * @param {import("../config.ts").MusicTrackData & { stream?: Readable | null }} datas
@@ -279,8 +293,8 @@ class MusicTrack {
         /** @type {string | null} */
         this.streamType = null;
 
-        /** @type {import("soundcloud.ts").SoundcloudTrack | unknown} */
-        this.original_track = original_track;
+        // 只保留 transcodings 投影；其餘原始回應（user / publisher_metadata 等）不入記憶體
+        this.original_track = projectSoundCloudTrack(original_track);
 
         /** @type {boolean} */
         this._streamPreparing = false;
@@ -297,8 +311,25 @@ class MusicTrack {
             thumbnail: this.thumbnail,
             author: this.author,
             source: this.source,
-            original_track: this.original_track,
         };
+    };
+
+    /**
+     * 清除 transcodings 投影與已取得的串流。僅在曲目不再是 currentTrack 時呼叫
+     * （轉換為 lastTrack、停止播放、銷毀佇列）；仍在播放的 currentTrack 不可清除，
+     * 以免單曲循環重播時必須重新解析
+     */
+    clearOriginalTrack() {
+        this.original_track = null;
+
+        if (this.stream && !this.stream.destroyed) {
+            try {
+                this.stream.destroy();
+            } catch { /* noop */ };
+        };
+
+        this.stream = null;
+        this.streamType = null;
     };
 
     /**
@@ -428,6 +459,9 @@ class MusicQueue {
         /** @type {boolean} */
         this.destroying = false;
 
+        /** @type {boolean} 24/7 掛語音模式：佇列耗盡時不銷毀佇列、不斷開語音連線 */
+        this.is247 = false;
+
         this.player.on("error", async (/** @type {NodeJS.ErrnoException} */ error) => {
             const errorStack = util.inspect(error, { depth: 10 });
             logger.error(`[${this.guildID}] 播放音樂時發生錯誤: ${errorStack}`);
@@ -524,14 +558,20 @@ class MusicQueue {
 
                     switch (this.loopStatus) {
                         case loopStatus.TRACK: { // 單曲循環
-                            if (!this.currentTrack) return; // 如果skip就會這樣
+                            if (!this.currentTrack) { // 如果 skip 了就會成立
+                                if (!this.tracks.length && !this.is247) this.destroy();
+                                return;
+                            };
 
                             await this.play(this.currentTrack);
                             break;
                         }
 
                         case loopStatus.ALL: { // 全部歌曲
-                            if (!this.tracks.length && !this.currentTrack) return;
+                            if (!this.tracks.length && !this.currentTrack) {
+                                if (!this.is247) this.destroy();
+                                break;
+                            };
 
                             // currentTrack不會出現在this.tracks裡面
                             if (this.currentTrack) this.addTrack(this.currentTrack);
@@ -553,7 +593,9 @@ class MusicQueue {
                                 break;
                             };
 
-                            this.stopPlaying();
+                            // 無推薦可播：24/7 模式只停播並保留語音連線，否則銷毀佇列
+                            if (this.is247) this.stopPlaying(true);
+                            else this.destroy();
                             break;
                         }
 
@@ -810,8 +852,10 @@ class MusicQueue {
             this.player.play(resource);
             this.player.unpause();
 
-            if (this.currentTrack) {
+            if (this.currentTrack && this.currentTrack !== track) {
+                // 前一首已不再播放，清除其 transcodings 投影與串流
                 this.lastTrack = this.currentTrack;
+                this.currentTrack.clearOriginalTrack();
             };
 
             this.playing = true;
@@ -830,23 +874,25 @@ class MusicQueue {
      * @param {boolean} force - 是否強制停止播放器
      */
     stopPlaying(force = false) {
-        if (this.currentTrack) {
-            this.lastTrack = this.currentTrack;
-        };
+        const outgoing = this.currentTrack;
 
         this.player.stop(force);
 
         this.playing = false;
         this.currentResource = null;
         this.currentTrack = null;
+
+        if (outgoing) {
+            this.lastTrack = outgoing;
+            outgoing.clearOriginalTrack();
+        };
     };
 
     /**
      * 播放下一首歌
-     * @param {boolean} force - 是否強制停止播放器
      * @returns {Promise<[MusicTrack | null, MusicTrack | null]>} [old_track, new_track]
      */
-    async nextTrack(force = false) {
+    async nextTrack() {
         const old_track = this.currentTrack;
         let new_track = null;
 
@@ -855,8 +901,14 @@ class MusicQueue {
 
             if (firstTrackInQueue) new_track = await this.play(firstTrackInQueue);
             if (!new_track) new_track = this.currentTrack;
+        } else if (this.is247) {
+            // 24/7 模式：只停止播放，保留佇列與語音連線以便掛語音
+            this.stopPlaying(true);
+            return [old_track, null];
         } else {
-            this.stopPlaying(force);
+            // 佇列已耗盡：銷毀佇列並斷開語音連線
+            this.destroy();
+            return [old_track, null];
         };
 
         return [old_track, new_track];
@@ -968,6 +1020,16 @@ class MusicQueue {
     };
 
     /**
+     * Set 24/7 掛語音模式。啟用後佇列耗盡時不銷毀佇列、不斷開語音連線；
+     * 明確的 disconnect 仍會銷毀佇列。
+     * @param {boolean} enabled
+     * @returns {void}
+     */
+    set247(enabled) {
+        this.is247 = !!enabled;
+    };
+
+    /**
      * Set the connection of the queue.
      * @param {VoiceConnection} connection
      * @returns {void}
@@ -1063,12 +1125,25 @@ class MusicQueue {
      * @returns {void}
      */
     destroy() {
+        if (this.destroying) return;
         this.destroying = true;
 
         this.player.removeAllListeners();
         this.unsubscribe();
         this.stopPlaying(true);
+
+        // 清除 lastTrack 與待播佇列的 transcodings 投影與串流
+        for (const track of [this.lastTrack, ...this.tracks]) {
+            track?.clearOriginalTrack();
+        };
+        this.tracks.length = 0;
+        this.lastTrack = null;
+        this.currentTrack = null;
+        this.currentResource = null;
+
         this.#safeDestroyConnection(this.connection);
+        this.connection = null;
+        this.subscription = null;
 
         queues.delete(this.guildID);
     };
@@ -1220,7 +1295,10 @@ async function fixStructure(objects) {
         };
 
         let id, title, url, duration, thumbnail, author, source, stream = null;
-        const original_track = object;
+        // 只保留 transcodings 投影；非 SoundCloud 物件（自訂 URL / 音檔）不保留原始資料
+        const original_track = isSoundCloudTrack(object)
+            ? projectSoundCloudTrack(object)
+            : null;
 
         if (isSoundCloudTrack(object)) {
             // https://www.npmjs.com/package/soundcloud.ts
@@ -1567,24 +1645,30 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
  * @param {MusicTrack} options.track
  * @param {string | null} [options.url]
  * @param {string | null} [options.source]
+ * @param {object} [options.engine] - 測試注入的音樂引擎；未提供時依 source 載入
  * @returns {Promise<[Readable, string]>} [Audio Stream - It must be an audio stream, fileType ([MediaType](https://en.wikipedia.org/wiki/Media_type))]
  */
-async function getStream({ track, url, source }) {
-    const engine = await getMusicEngine(source ?? "soundcloud");
+async function getStream({ track, url, source, engine: injectedEngine }) {
+    const engine = injectedEngine ?? await getMusicEngine(source ?? track?.source ?? "soundcloud");
 
-    if (!url && "url" in track) {
-        url = track.url;
-    } else if (!url && !track) throw new Error(`無效的參數`);
+    if (!url && track?.url) url = track.url;
+    if (!url && !track) throw new Error(`無效的參數`);
 
     let stream, fileType;
 
     if (typeof engine?.getAudioStream === "function") {
-        [stream, fileType] = await engine.getAudioStream(track.original_track ?? track);
+        // original_track 已清除時（重啟恢復 / 已過期的投影），改以 URL / ID 字串重新解析曲目
+        const payload = track?.original_track ?? url ?? track?.id;
+        if (!payload) throw new Error(`無效的參數`);
+
+        [stream, fileType] = await engine.getAudioStream(payload);
     } else if (url) { // 找不到模塊或導入失敗 就直接向url發送請求
         const [fetched_stream, fileTypes] = await fetchAudioStream(url);
 
         stream = fetched_stream;
         fileType = fileTypes.mime;
+    } else {
+        throw new Error(`無法取得串流：缺少 URL`);
     };
 
     return [stream, fileType];
