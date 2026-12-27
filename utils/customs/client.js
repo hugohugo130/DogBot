@@ -36,6 +36,7 @@ import {
  * @property {number} duration
  * @property {{ item: ItemKey, amount: number }[]} item_need
  * @property {string} userId
+ * @property {number} [expiresAt]
  */
 
 /**
@@ -44,6 +45,7 @@ import {
  * @property {ItemKey} item_id
  * @property {number} amount
  * @property {{ item: ItemKey, amount: number }[]} item_need
+ * @property {number} [expiresAt]
  */
 
 /**
@@ -94,7 +96,27 @@ class DogClient extends Client {
                     interval: 3_600,
 
                     filter: () =>
-                        (user) => user.bot && user.id !== this.user?.id,
+                        (user) => {
+                            if (user.id === this.user?.id) return false;
+                            if (user.bot) return true;
+                            // 非任何伺服器成員的用戶才清
+                            for (const guild of this.guilds.cache.values()) {
+                                if (guild.members.cache.has(user.id)) return false;
+                            };
+                            return true;
+                        },
+                },
+                presences: {
+                    interval: 3_600,
+
+                    filter: () =>
+                        (presence) => presence.status === "offline",
+                },
+                voiceStates: {
+                    interval: 3_600,
+
+                    filter: () =>
+                        (voiceState) => !voiceState.channelId,
                 },
                 messages: {
                     interval: 3_600,
@@ -117,7 +139,7 @@ class DogClient extends Client {
         /** @type {Collection<string, import("../types").ContextMenu>} */
         this.context_menus = new Collection();
 
-        /** @type {Collection<string, Record<string, { track: MusicTrack, next: boolean, custom_track_name: string | null }[]>>} */
+        /** @type {Collection<string, Record<string, { track: MusicTrack, next: boolean, custom_track_name: string | null }[]> & { expiresAt?: number }>} */
         this.musicTrackSession = new Collection();
 
         /** @type {Collection<string, OvenBakeSession>} */

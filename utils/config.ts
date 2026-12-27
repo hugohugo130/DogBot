@@ -274,6 +274,12 @@ const STATUS_PAGE = "https://hugostatus.904037.xyz";
 const cookBurntOverTime = 15000 // ms
 const cookBurntWeight = 0.25 // 25%
 const cookClickAmount = 10 // 10次
+const cookSessionInactivityTTL = 240000 // ms：烹飪 session 無點擊逾時
+
+// session expiry
+const ovenSessionTTL = 3600000 // ms：烘烤確認 session
+const smelterSessionTTL = 3600000 // ms：熔煉確認 session
+const musicTrackSessionTTL = 3600000 // ms：音樂選歌 session
 
 // misc
 export const MAX_AUTO_REACT = 20;
@@ -652,6 +658,10 @@ export {
     cookBurntOverTime,
     cookBurntWeight,
     cookClickAmount,
+    cookSessionInactivityTTL,
+    ovenSessionTTL,
+    smelterSessionTTL,
+    musicTrackSessionTTL,
 
     YEE_ID,
     daily_sign_guildIDs,

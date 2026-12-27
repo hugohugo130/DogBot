@@ -37,6 +37,7 @@ import {
 import {
     embed_error_color,
     embed_default_color,
+    smelterSessionTTL,
 } from "../../../utils/config.ts";
 import {
     wait_for_client,
@@ -158,6 +159,7 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
         item_id,
         amount,
         item_need,
+        expiresAt: Date.now() + smelterSessionTTL,
     });
 
     const confirm_button = new ButtonBuilder()

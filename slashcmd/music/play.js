@@ -45,6 +45,7 @@ import {
 import {
     embed_error_color,
     musicPlayingPlayerLimit,
+    musicTrackSessionTTL,
 } from "../../utils/config.ts";
 import {
     get_lang_data,
@@ -399,17 +400,20 @@ export const playSlash = {
                         ),
                 ));
 
-        client.musicTrackSession.set(trackSessionID, Object.fromEntries(
-            tracks.map((track) => {
-                const id = track.id;
+        client.musicTrackSession.set(trackSessionID, {
+            expiresAt: Date.now() + musicTrackSessionTTL,
+            ...Object.fromEntries(
+                tracks.map((track) => {
+                    const id = track.id;
 
-                return [[id], [{
-                    track,
-                    next,
-                    custom_track_name,
-                }]];
-            }))
-        );
+                    return [[id], [{
+                        track,
+                        next,
+                        custom_track_name,
+                    }]];
+                }),
+            ),
+        });
 
         await interaction.editReply({ content: "選擇要播放的音樂", components: [selectMenu] });
     },

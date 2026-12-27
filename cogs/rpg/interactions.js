@@ -104,6 +104,7 @@ import {
     cookBurntOverTime,
     cookBurntWeight,
     cookClickAmount,
+    cookSessionInactivityTTL,
     embed_sign_color,
     embed_marry_color,
     embed_guide_color,
@@ -1337,6 +1338,13 @@ export async function execute(client, int) {
                         };
                         break;
                     };
+                    case "bake": {
+                        const session_id = args[0];
+                        if (client.oven_sessions.get(session_id)?.userId === user.id) {
+                            client.oven_sessions.delete(session_id);
+                        };
+                        break;
+                    };
                 };
 
                 const emoji_cross = await get_emoji("crosS", client);
@@ -1522,7 +1530,11 @@ export async function execute(client, int) {
 
                     // 從全域變數中取得 oven_bake 資料
                     const oven_bake = client.oven_sessions.get(session_id);
-                    if (!oven_bake) {
+                    const ovenExpired = oven_bake?.expiresAt !== undefined && oven_bake.expiresAt <= Date.now();
+                    if (ovenExpired) {
+                        client.oven_sessions.delete(session_id);
+                    };
+                    if (!oven_bake || ovenExpired) {
                         const error_embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 烘烤會話已過期`)
@@ -1637,7 +1649,11 @@ export async function execute(client, int) {
                     const [session_id] = otherCustomIDs;
 
                     const session = client.smelter_sessions.get(session_id);
-                    if (!session) {
+                    const smelterExpired = session?.expiresAt !== undefined && session.expiresAt <= Date.now();
+                    if (smelterExpired) {
+                        client.smelter_sessions.delete(session_id);
+                    };
+                    if (!session || smelterExpired) {
                         const emoji_cross = await get_emoji("crosS", client);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
@@ -2492,9 +2508,14 @@ export async function execute(client, int) {
                 queue.subscribe();
 
                 const [trackSessionID, trackID] = interaction.values[0].split("|");
-                const trackSession = client.musicTrackSession.get(trackSessionID)?.[trackID]?.[0];
+                const trackSessionEntry = client.musicTrackSession.get(trackSessionID);
+                const trackSessionExpired = trackSessionEntry?.expiresAt !== undefined && trackSessionEntry.expiresAt <= Date.now();
+                if (trackSessionExpired) {
+                    client.musicTrackSession.delete(trackSessionID);
+                };
+                const trackSession = trackSessionEntry?.[trackID]?.[0];
 
-                if (!trackSession) {
+                if (!trackSession || trackSessionExpired) {
                     const emoji_cross = await get_emoji("crosS", client);
                     const embed = new EmbedBuilder()
                         .setColor(embed_error_color)
@@ -2879,6 +2900,20 @@ export async function execute(client, int) {
                     const embed = new EmbedBuilder()
                         .setColor(embed_error_color)
                         .setTitle(`${emoji_cross} | 這不是你的烹飪會話`)
+                        .setEmbedFooter(interaction);
+
+                    return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                };
+
+                if (Date.now() - last_cook_time > cookSessionInactivityTTL) {
+                    deleteGbmiSessionsForCook(client, sessionId);
+                    client.cook_sessions.delete(sessionId);
+                    const emoji_cross = await get_emoji("crosS", client);
+
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_error_color)
+                        .setTitle(`${emoji_cross} | 烹飪會話已過期`)
+                        .setDescription(`請重新執行烹飪指令`)
                         .setEmbedFooter(interaction);
 
                     return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });

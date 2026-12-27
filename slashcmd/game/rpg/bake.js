@@ -33,6 +33,7 @@ import {
 import {
     embed_error_color,
     embed_default_color,
+    ovenSessionTTL,
 } from "../../../utils/config.ts";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
 import DogClient from "../../../utils/customs/client.js";
@@ -189,6 +190,7 @@ async function bake_bake(interaction, userId, item_id, amount, client, mode = 1)
         coal_amount,
         duration,
         item_need,
+        expiresAt: Date.now() + ovenSessionTTL,
     });
 
     const confirm_button = new ButtonBuilder()
@@ -197,7 +199,7 @@ async function bake_bake(interaction, userId, item_id, amount, client, mode = 1)
         .setStyle(ButtonStyle.Success);
 
     const cancel_button = new ButtonBuilder()
-        .setCustomId(`cancel|${userId}`)
+        .setCustomId(`cancel|${userId}|bake|${session_id}`)
         .setLabel("取消")
         .setStyle(ButtonStyle.Danger);
 
