@@ -1611,29 +1611,48 @@ export async function execute(client, int) {
                         return await interaction.editReply({ embeds: [embed], components: TopLevelComponent });
                     };
                     // ============================================
-                    await Promise.all(
-                        item_need
-                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
-                    );
+                    // 檢查通過後立即消費 session：後續扣物 / 存檔失敗時不得重試，
+                    // 否則重試會重複扣取材料。失敗時以退款補償已扣項目。
+                    client.oven_sessions.delete(session_id);
 
+                    const emoji_drumstick = await get_emoji("drumstick", client);
                     const end_time = Math.floor(Date.now() / 1000) + duration;
 
-                    bake_data.push({
-                        userId: user.id,
-                        item_id,
-                        amount,
-                        coal_amount,
-                        end_time,
-                        output_item_id,
-                    });
+                    const deducted = [];
+                    try {
+                        for (const { item, amount } of item_need) {
+                            await inventory.subtract_item(item, amount);
+                            deducted.push({ item, amount });
+                        };
 
-                    const [_, emoji_drumstick] = await Promise.all([
-                        save_bake_data(user.id, bake_data),
-                        get_emoji("drumstick", client),
-                    ]);
+                        bake_data.push({
+                            userId: user.id,
+                            item_id,
+                            amount,
+                            coal_amount,
+                            end_time,
+                            output_item_id,
+                        });
 
-                    // 清理 session 資料
-                    client.oven_sessions.delete(session_id);
+                        await save_bake_data(user.id, bake_data);
+                    } catch (err) {
+                        logger.error(`烘烤扣物 / 存檔失敗，嘗試退款: ${util.inspect(err, { depth: null })}`);
+                        for (const { item, amount } of deducted) {
+                            try {
+                                await inventory.add_item(get_id_of_name(item), amount);
+                            } catch (rollbackErr) {
+                                logger.error(`烘烤退款回滾失敗: ${util.inspect(rollbackErr, { depth: null })}`);
+                            };
+                        };
+
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 烘烤失敗`)
+                            .setDescription(`請重新執行烘烤指令`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.editReply({ content: "", embeds: [error_embed], components: [] });
+                    };
 
                     const embed = new EmbedBuilder()
                         .setColor(embed_default_color)
@@ -1751,30 +1770,50 @@ export async function execute(client, int) {
                         return await interaction.editReply({ embeds: [embed], components: [] });
                     };
 
-                    await Promise.all(
-                        expected_item_need
-                            .map(({ item, amount }) => inventory.subtract_item(item, amount)),
-                    );
+                    // 檢查通過後立即消費 session：後續扣物 / 存檔失敗時不得重試，
+                    // 否則重試會重複扣取材料。失敗時以退款補償已扣項目。
+                    client.smelter_sessions.delete(session_id);
 
+                    const emoji_furnace = await get_emoji("furnace", client);
                     const output_item_id = smelt_recipe.output;
                     const end_time = Math.floor(Date.now() / 1000) + 5 * 60 * session.amount;
 
-                    smelt_data.push({
-                        userId: user.id,
-                        item_id: session.item_id,
-                        amount: session.amount,
-                        coal_amount: Math.ceil(session.amount / 2),
-                        end_time,
-                        output_item_id,
-                        output_amount: smelt_recipe.amount * session.amount,
-                    });
+                    const deducted = [];
+                    try {
+                        for (const { item, amount } of expected_item_need) {
+                            await inventory.subtract_item(item, amount);
+                            deducted.push({ item, amount });
+                        };
 
-                    const [emoji_furnace, __] = await Promise.all([
-                        get_emoji("furnace", client),
-                        save_smelt_data(user.id, smelt_data),
-                    ]);
+                        smelt_data.push({
+                            userId: user.id,
+                            item_id: session.item_id,
+                            amount: session.amount,
+                            coal_amount: Math.ceil(session.amount / 2),
+                            end_time,
+                            output_item_id,
+                            output_amount: smelt_recipe.amount * session.amount,
+                        });
 
-                    client.smelter_sessions.delete(session_id);
+                        await save_smelt_data(user.id, smelt_data);
+                    } catch (err) {
+                        logger.error(`熔鍊扣物 / 存檔失敗，嘗試退款: ${util.inspect(err, { depth: null })}`);
+                        for (const { item, amount } of deducted) {
+                            try {
+                                await inventory.add_item(get_id_of_name(item), amount);
+                            } catch (rollbackErr) {
+                                logger.error(`熔鍊退款回滾失敗: ${util.inspect(rollbackErr, { depth: null })}`);
+                            };
+                        };
+
+                        const error_embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 熔鍊失敗`)
+                            .setDescription(`請重新執行熔鍊指令`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.editReply({ embeds: [error_embed], components: [] });
+                    };
 
                     const embed = new EmbedBuilder()
                         .setColor(embed_default_color)
