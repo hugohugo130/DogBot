@@ -87,6 +87,7 @@ async function load_cog(
         if (!client.eventListeners.has(event_name)) {
             client.eventListeners.set(event_name, new Set());
         };
+
         client.eventListeners.get(event_name)!.add(run_execute);
     } else {
         await run_execute(client);
@@ -95,7 +96,7 @@ async function load_cog(
     return 1;
 };
 
-export async function load_cogs(client: DogClient, quiet: boolean = false, forceReload: boolean = false): Promise<number> {
+export async function load_cogs(client: DogClient, quiet: boolean = false): Promise<number> {
     try {
         const items = await readdir(cogsFolder, {
             recursive: true,
@@ -122,9 +123,8 @@ export async function load_cogs(client: DogClient, quiet: boolean = false, force
         for (const { relativePath, itemPath } of candidates) {
             try {
                 const cogUrl = pathToFileURL(itemPath).href;
-                const cog = await import(forceReload
-                    ? `${cogUrl}?update=${Date.now()}-${Math.random().toString(36).slice(2)}`
-                    : cogUrl);
+                // 因為有 hotreload_loader，所以import不需要加 update?= 來停用緩存
+                const cog = await import(cogUrl);
                 const success = await load_cog(client, cog, itemPath);
                 if (!success) continue;
 

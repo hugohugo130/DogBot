@@ -30,9 +30,8 @@ export class PoolClient extends PGClient {
 
     async init(
         table_name: TableName,
-        cache: boolean = false,
     ): Promise<void> {
-        const { TABLES_METADATA } = (await importModules("./config.ts", cache)) as typeof import("./config");
+        const { TABLES_METADATA } = await importModules("./config.ts") as typeof import("./config");
 
         if (!(table_name in TABLES_METADATA)) {
             throw new Error("Table name must in the TABLES_METADATA");
@@ -72,7 +71,7 @@ export class PoolClient extends PGClient {
             this.#check_table_name();
             table_name = this.table_name;
         } else {
-            const { TABLES_METADATA } = (await importModules("./config.ts", true)) as typeof import("./config");
+            const { TABLES_METADATA } = (await importModules("./config.ts")) as typeof import("./config");
 
             if (!(table_name in TABLES_METADATA)) {
                 throw new Error("Table name must in the TABLES_METADATA");

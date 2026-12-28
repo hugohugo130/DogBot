@@ -13,17 +13,16 @@ import {
 } from "../customs/custom_import.js";
 
 /**
- * @param {boolean} [cache]
  * @returns {Promise<Set<import("./config").SQLTable>>}
  */
-export async function create_tables(cache = true) {
+export async function create_tables() {
     const logger = get_logger();
     /** @type {Set<import("./config").SQLTable>} */
     const created = new Set();
 
     const { TABLES_METADATA } =
         /** @type {import("./config")} */
-        (await importModules("./config.ts", cache));
+        (await importModules("./config.ts"));
 
     const commands = Object.entries(TABLES_METADATA)
         .filter(([_, value]) => value.CREATE !== undefined)

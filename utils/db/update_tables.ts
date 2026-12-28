@@ -357,9 +357,9 @@ async function parseTableCreateSql(
  *   - 補上 / 更新定義有變的約束（CHECK / UNIQUE / PK / FK）
  *   - 補上缺少的索引
  */
-export async function update_tables(cache: boolean = true, ignore: Set<SQLTable> = new Set()): Promise<{ columnsAdded: number, constraintsAddedOrUpdated: number, indexesAdded: number }> {
+export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<{ columnsAdded: number, constraintsAddedOrUpdated: number, indexesAdded: number }> {
     const logger = get_logger();
-    const { TABLES_METADATA } = await importModules("./config.ts", cache) as typeof import("./config");
+    const { TABLES_METADATA } = await importModules("./config.ts") as typeof import("./config");
 
     const stats = { columnsAdded: 0, constraintsAddedOrUpdated: 0, indexesAdded: 0 };
 

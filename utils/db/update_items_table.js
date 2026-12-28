@@ -38,7 +38,7 @@ function compute_fingerprint(sourceIds, dbIds) {
  */
 export async function update_items() {
     const { name } = /** @type {import("../rpg.ts")} */
-        (await importModules("../rpg.ts", true));
+        (await importModules("../rpg.ts"));
 
     const currentIds = Object.keys(name)
         .filter(e => !(e.includes("#"))); // 排除 tags
