@@ -28,6 +28,9 @@ import {
     generateSessionId,
 } from "../../../utils/random.js";
 import {
+    saveCookSessions,
+} from "../../../utils/session_persistence.ts";
+import {
     wait_for_client,
 } from "../../../utils/wait_for_client.js";
 import {
@@ -58,13 +61,6 @@ export async function getCookingContainer(inputed_foods, item_needed, userId, se
         .join("、") // 使用、作為分隔符
         .replace(/、 ([^、]*)$/, " 和 $1"); // 將最後一個、替換為 和
 
-    const gbmi_session_id = generateSessionId(100 - 5 - `gbmi|${userId}|`.length);
-    client.gbmi_sessions.set(gbmi_session_id, {
-        userId,
-        item_needed,
-        cookSessionId: sessionId,
-    });
-
     const cookButton = new ButtonBuilder()
         .setCustomId(`cook|${userId}|${sessionId}`)
         .setEmoji(emoji_cooking)
@@ -72,7 +68,7 @@ export async function getCookingContainer(inputed_foods, item_needed, userId, se
         .setStyle(ButtonStyle.Primary);
 
     const cancelButton = new ButtonBuilder()
-        .setCustomId(`gbmi|${userId}|${gbmi_session_id}`)
+        .setCustomId(`gbmi|${userId}|${sessionId}`)
         .setLabel("取消")
         .setStyle(ButtonStyle.Danger);
 
@@ -263,6 +259,8 @@ export const cookSlash = {
             cooked: 0,
             last_cook_time: Date.now(),
         });
+
+        await saveCookSessions(client);
 
         await interaction.editReply({
             content: null,

@@ -11,6 +11,9 @@ import {
     saveAllMusicStates,
 } from "./music/persistence.js";
 import {
+    saveAllSessions,
+} from "./session_persistence.ts";
+import {
     BotName,
 } from "./config.ts";
 import {
@@ -34,6 +37,9 @@ async function safeshutdown(client) {
 
         await saveAllMusicStates();
         console.log("成功保存音樂狀態！");
+
+        await saveAllSessions(client);
+        console.log("成功保存 session 狀態！");
 
         await shutdown(true);
         console.log("已關閉所有logger");

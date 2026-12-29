@@ -4,6 +4,13 @@ import {
 import {
     isPlayBatchCacheExpired,
 } from "../slashcmd/music/playbatch.ts";
+import {
+    forgetCookSession,
+    forgetOvenSession,
+    forgetSmelterSession,
+    forgetPlayBatchUrlSession,
+    forgetPlayBatchFileSession,
+} from "./session_persistence.ts";
 import type DogClient from "./customs/client.js";
 
 function isExpiredSession(
@@ -24,32 +31,35 @@ function isExpiredSession(
     );
 };
 
-function purgeByExpiry<T>(collection: Map<string, T>, predicate: (value: T) => boolean): number {
-    if (!collection) return 0;
-    let count = 0;
+function purgeByExpiry<T>(collection: Map<string, T>, predicate: (value: T) => boolean): string[] {
+    if (!collection) return [];
+    const purged: string[] = [];
     for (const [key, value] of collection.entries()) {
         if (predicate(value)) {
             collection.delete(key);
-            count++;
+            purged.push(key);
         };
     };
 
-    return count;
+    return purged;
 };
 
-export function purgeExpiredSessions(client: DogClient): number {
+async function executeForget(forget: (id: string) => Promise<void>, ids: string[]): Promise<void> {
+    await Promise.all(ids.map((id) => forget(id).catch(() => { })));
+}
+
+async function purgeExpiredSessions(client: DogClient): Promise<number> {
     if (!client) return 0;
 
     let purged = 0;
 
-    purged += purgeByExpiry(client.oven_sessions, (entry) => isExpiredSession(entry));
-    purged += purgeByExpiry(client.smelter_sessions, (entry) => isExpiredSession(entry));
-    purged += purgeByExpiry(client.musicTrackSession, (entry) => isExpiredSession(entry));
-    purged += purgeByExpiry(client.music_playbatch_cache_url, (entry) => isPlayBatchCacheExpired(entry));
-    purged += purgeByExpiry(client.music_playbatch_cache_file, (entry) => isPlayBatchCacheExpired(entry));
+    const ovenPurged = purgeByExpiry(client.oven_sessions, (entry) => isExpiredSession(entry));
+    const smelterPurged = purgeByExpiry(client.smelter_sessions, (entry) => isExpiredSession(entry));
+    const playbatchUrlPurged = purgeByExpiry(client.music_playbatch_cache_url, (entry) => isPlayBatchCacheExpired(entry));
+    const playbatchFilePurged = purgeByExpiry(client.music_playbatch_cache_file, (entry) => isPlayBatchCacheExpired(entry));
 
     // 烹飪 session：無點擊逾時
-    purged += purgeByExpiry(client.cook_sessions, (entry) => {
+    const cookPurged = purgeByExpiry(client.cook_sessions, (entry) => {
         return (
             !(
                 typeof entry?.last_cook_time === "number"
@@ -59,10 +69,26 @@ export function purgeExpiredSessions(client: DogClient): number {
         );
     });
 
-    // gbmi：關聯的 cook session 已不存在（已過期或已刪除）時一併刪除
-    purged += purgeByExpiry(client.gbmi_sessions, (entry) => {
-        return !!entry?.cookSessionId && !client.cook_sessions?.has(entry.cookSessionId);
-    });
+    // 選歌 session：無持久化，僅刪除
+    purged += purgeByExpiry(client.musicTrackSession, (entry) => isExpiredSession(entry)).length;
+
+    purged += ovenPurged.length;
+    purged += smelterPurged.length;
+    purged += playbatchUrlPurged.length;
+    purged += playbatchFilePurged.length;
+    purged += cookPurged.length;
+
+    await Promise.all([
+        executeForget(forgetOvenSession, ovenPurged),
+        executeForget(forgetSmelterSession, smelterPurged),
+        executeForget(forgetPlayBatchUrlSession, playbatchUrlPurged),
+        executeForget(forgetPlayBatchFileSession, playbatchFilePurged),
+        executeForget(forgetCookSession, cookPurged),
+    ]);
 
     return purged;
+};
+
+export {
+    purgeExpiredSessions,
 };

@@ -50,6 +50,9 @@ import {
 } from "../../../cogs/rpg/msg_handler.js";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
 import DogClient from "../../../utils/customs/client.js";
+import {
+    saveSmelterSessions,
+} from "../../../utils/session_persistence.ts";
 
 /**
  * @typedef SmeltData
@@ -161,6 +164,8 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
         item_need,
         expiresAt: Date.now() + smelterSessionTTL,
     });
+
+    await saveSmelterSessions(client);
 
     const confirm_button = new ButtonBuilder()
         .setCustomId(`smelter_smelt|${userId}|${session_id}`)

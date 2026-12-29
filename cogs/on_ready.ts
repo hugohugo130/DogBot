@@ -21,6 +21,9 @@ import {
 import {
     restoreAllMusicStates,
 } from "../utils/music/persistence.js";
+import {
+    restoreAllSessions,
+} from "../utils/session_persistence.ts";
 import DogClient from "../utils/customs/client.js";
 
 const logger = get_logger();
@@ -48,6 +51,9 @@ export async function execute(client: DogClient) {
     await client.on_ready();
     logger.info(`✅ Loaded ${client.commands.size} slash commands`);
     logger.info(`✅ Loaded ${client.context_menus.size} context menus`);
+
+    await restoreAllSessions(client);
+    logger.info(`✅ Restored sessions`);
 
     const schedules = await run_schedule(client);
     logger.info(`✅ Loaded ${schedules} schedules`);

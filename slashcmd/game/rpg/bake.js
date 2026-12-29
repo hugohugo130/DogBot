@@ -37,6 +37,9 @@ import {
 } from "../../../utils/config.ts";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
 import DogClient from "../../../utils/customs/client.js";
+import {
+    saveOvenSessions,
+} from "../../../utils/session_persistence.ts";
 
 /** @import { ItemKey } from "../../../utils/rpg.ts" */
 
@@ -192,6 +195,8 @@ async function bake_bake(interaction, userId, item_id, amount, client, mode = 1)
         item_need,
         expiresAt: Date.now() + ovenSessionTTL,
     });
+
+    await saveOvenSessions(client);
 
     const confirm_button = new ButtonBuilder()
         .setCustomId(`oven_bake|${userId}|${session_id}`)

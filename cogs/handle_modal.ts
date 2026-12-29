@@ -48,6 +48,12 @@ import {
 } from "../utils/config.ts";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
 import type DogClient from "../utils/customs/client.js";
+import {
+    savePlayBatchUrlSessions,
+    savePlayBatchFileSessions,
+    forgetPlayBatchUrlSession,
+    forgetPlayBatchFileSession,
+} from "../utils/session_persistence.ts";
 
 const logger = get_logger();
 
@@ -92,6 +98,7 @@ export const execute = async function (
                             if (given_sessionID) {
                                 if (!existing_cache || isPlayBatchCacheExpired(existing_cache)) {
                                     client.music_playbatch_cache_url.delete(sessionID);
+                                    void forgetPlayBatchUrlSession(sessionID);
                                     throw new Error("Playbatch session expired or does not exist");
                                 };
 
@@ -163,6 +170,8 @@ export const execute = async function (
                                     updatedAt: Date.now(),
                                 });
 
+                                await savePlayBatchUrlSessions(client);
+
                                 const emoji_Tick = await get_emoji("Tick", client);
                                 const embed = new EmbedBuilder()
                                     .setColor(embed_default_color)
@@ -208,6 +217,7 @@ export const execute = async function (
                                     });
                                 } else {
                                     client.music_playbatch_cache_url.delete(sessionID);
+                                    void forgetPlayBatchUrlSession(sessionID);
 
                                     const queue = getQueue(guild.id);
                                     if (voiceChannel instanceof VoiceChannel && queue.voiceChannel?.id !== voiceChannel.id && !queue.isPlaying() && !queue.currentTrack) {
@@ -255,6 +265,7 @@ export const execute = async function (
                             if (given_sessionID) {
                                 if (!existing_cache || isPlayBatchCacheExpired(existing_cache)) {
                                     client.music_playbatch_cache_file.delete(sessionID);
+                                    void forgetPlayBatchFileSession(sessionID);
                                     throw new Error("Playbatch session expired or does not exist");
                                 };
 
@@ -341,6 +352,8 @@ export const execute = async function (
                                     updatedAt: Date.now(),
                                 });
 
+                                await savePlayBatchFileSessions(client);
+
                                 const emoji_Tick = await get_emoji("Tick", client);
                                 const embed = new EmbedBuilder()
                                     .setColor(embed_default_color)
@@ -386,6 +399,7 @@ export const execute = async function (
                                     });
                                 } else {
                                     client.music_playbatch_cache_file.delete(sessionID);
+                                    void forgetPlayBatchFileSession(sessionID);
 
                                     const queue = getQueue(guild.id);
                                     if (voiceChannel instanceof VoiceChannel && queue.voiceChannel?.id !== voiceChannel.id && !queue.isPlaying() && !queue.currentTrack) {

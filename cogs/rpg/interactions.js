@@ -128,6 +128,13 @@ import {
     getCookingResultContainer,
 } from "../../slashcmd/game/rpg/cook.js";
 import {
+    forgetCookSession,
+    forgetOvenSession,
+    forgetSmelterSession,
+    forgetPlayBatchUrlSession,
+    forgetPlayBatchFileSession,
+} from "../../utils/session_persistence.ts";
+import {
     getBotInfoEmbed,
     getChannelInfoEmbedRows,
     getMsgInfoContainer
@@ -963,18 +970,7 @@ async function checkThirdPartyWanna(a, b, interaction = null, client = global._c
     return null;
 };
 
-/**
- * Delete all gbmi sessions linked to a cook session.
- * @param {DogClient} client
- * @param {string} cookSessionId
- */
-function deleteGbmiSessionsForCook(client, cookSessionId) {
-    for (const [gbmiSessionId, gbmiSession] of client.gbmi_sessions.entries()) {
-        if (gbmiSession?.cookSessionId === cookSessionId) {
-            client.gbmi_sessions.delete(gbmiSessionId);
-        };
-    };
-};
+
 
 export const name = Events.InteractionCreate;
 
@@ -1335,6 +1331,7 @@ export async function execute(client, int) {
                         const session_id = args[0];
                         if (client.smelter_sessions.get(session_id)?.userId === user.id) {
                             client.smelter_sessions.delete(session_id);
+                            void forgetSmelterSession(session_id);
                         };
                         break;
                     };
@@ -1342,6 +1339,7 @@ export async function execute(client, int) {
                         const session_id = args[0];
                         if (client.oven_sessions.get(session_id)?.userId === user.id) {
                             client.oven_sessions.delete(session_id);
+                            void forgetOvenSession(session_id);
                         };
                         break;
                     };
@@ -1533,6 +1531,7 @@ export async function execute(client, int) {
                     const ovenExpired = oven_bake?.expiresAt !== undefined && oven_bake.expiresAt <= Date.now();
                     if (ovenExpired) {
                         client.oven_sessions.delete(session_id);
+                        void forgetOvenSession(session_id);
                     };
                     if (!oven_bake || ovenExpired) {
                         const error_embed = new EmbedBuilder()
@@ -1614,6 +1613,7 @@ export async function execute(client, int) {
                     // 檢查通過後立即消費 session：後續扣物 / 存檔失敗時不得重試，
                     // 否則重試會重複扣取材料。失敗時以退款補償已扣項目。
                     client.oven_sessions.delete(session_id);
+                    void forgetOvenSession(session_id);
 
                     const emoji_drumstick = await get_emoji("drumstick", client);
                     const end_time = Math.floor(Date.now() / 1000) + duration;
@@ -1671,6 +1671,7 @@ export async function execute(client, int) {
                     const smelterExpired = session?.expiresAt !== undefined && session.expiresAt <= Date.now();
                     if (smelterExpired) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                     };
                     if (!session || smelterExpired) {
                         const emoji_cross = await get_emoji("crosS", client);
@@ -1703,11 +1704,13 @@ export async function execute(client, int) {
                     const [wrongJobEmbed, wrongJobRow] = await wrong_job_embed(rpg_data, "/smelt", user.id, interaction, client);
                     if (wrongJobEmbed) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         return await interaction.editReply({ embeds: [wrongJobEmbed], components: wrongJobRow ? [wrongJobRow] : [] });
                     };
 
                     if (smelt_data.length >= smelter_slots) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
@@ -1718,12 +1721,14 @@ export async function execute(client, int) {
 
                     if (!item_exists(session.item_id)) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         throw new Error("Invalid Item");
                     };
 
                     const smelt_recipe = smeltable_recipe.find(a => a.input.item === session.item_id);
                     if (!smelt_recipe || !Number.isSafeInteger(session.amount) || session.amount <= 0) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
@@ -1746,6 +1751,7 @@ export async function execute(client, int) {
 
                     if (!item_need_matches) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 熔鍊會話無效`)
@@ -1765,6 +1771,7 @@ export async function execute(client, int) {
 
                     if (item_missing.length > 0) {
                         client.smelter_sessions.delete(session_id);
+                        void forgetSmelterSession(session_id);
                         const embed = await notEnoughItemEmbed(item_missing, interaction, client);
 
                         return await interaction.editReply({ embeds: [embed], components: [] });
@@ -1773,6 +1780,7 @@ export async function execute(client, int) {
                     // 檢查通過後立即消費 session：後續扣物 / 存檔失敗時不得重試，
                     // 否則重試會重複扣取材料。失敗時以退款補償已扣項目。
                     client.smelter_sessions.delete(session_id);
+                    void forgetSmelterSession(session_id);
 
                     const emoji_furnace = await get_emoji("furnace", client);
                     const output_item_id = smelt_recipe.output;
@@ -2855,6 +2863,7 @@ export async function execute(client, int) {
 
                         if (!requestedCache || isPlayBatchCacheExpired(requestedCache)) {
                             playbatchCache.delete(sessionID);
+                            void (mode === "url" ? forgetPlayBatchUrlSession(sessionID) : forgetPlayBatchFileSession(sessionID));
                             const emoji_cross = await get_emoji("crosS", client);
 
                             const embed = new EmbedBuilder()
@@ -2894,6 +2903,7 @@ export async function execute(client, int) {
                         if (requestedCache && requestedCache.owner !== user.id) throw new Error("Invalid user");
 
                         playbatchCache.delete(sessionID);
+                        void (mode === "url" ? forgetPlayBatchUrlSession(sessionID) : forgetPlayBatchFileSession(sessionID));
                         const emoji_cross = await get_emoji("crosS", client);
 
                         const embed = new EmbedBuilder()
@@ -2945,8 +2955,8 @@ export async function execute(client, int) {
                 };
 
                 if (Date.now() - last_cook_time > cookSessionInactivityTTL) {
-                    deleteGbmiSessionsForCook(client, sessionId);
                     client.cook_sessions.delete(sessionId);
+                    void forgetCookSession(sessionId);
                     const emoji_cross = await get_emoji("crosS", client);
 
                     const embed = new EmbedBuilder()
@@ -2976,11 +2986,9 @@ export async function execute(client, int) {
                     const section = new SectionBuilder()
                         .addTextDisplayComponents(textDisplay)
 
-                    deleteGbmiSessionsForCook(client, sessionId);
-                    await Promise.all([
-                        client.cook_sessions.delete(sessionId),
-                        interaction.safeUpdate({ components: [section] }),
-                    ]);
+                    client.cook_sessions.delete(sessionId);
+                    void forgetCookSession(sessionId);
+                    await interaction.safeUpdate({ components: [section] });
 
                     return;
                 };
@@ -2999,11 +3007,11 @@ export async function execute(client, int) {
 
                     const output_item = recipe.output;
 
-                    deleteGbmiSessionsForCook(client, sessionId);
                     await Promise.all([
                         inventory.add_item(output_item, amount),
                         client.cook_sessions.delete(sessionId),
                     ]);
+                    void forgetCookSession(sessionId);
                 } else {
                     container = await getCookingContainer(inputed_foods, item_needed, user.id, sessionId, session.cooked, client);
                 };
@@ -3018,7 +3026,7 @@ export async function execute(client, int) {
             case "gbmi": {
                 const [session_id] = otherCustomIDs;
 
-                const session = client.gbmi_sessions.get(session_id);
+                const session = client.cook_sessions.get(session_id);
                 if (!session) {
                     const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
 
@@ -3042,27 +3050,9 @@ export async function execute(client, int) {
                     return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
                 };
 
-                const linkedCookSession = session.cookSessionId
-                    ? client.cook_sessions.get(session.cookSessionId)
-                    : undefined;
-                if (!linkedCookSession) {
-                    client.gbmi_sessions.delete(session_id);
-                    const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
-
-                    const embed = new EmbedBuilder()
-                        .setColor(embed_error_color)
-                        .setTitle(`${emoji_cross} | 退回失敗`)
-                        .setDescription(`${emoji_panic} 會話已過期`)
-                        .setEmbedFooter(interaction);
-
-                    return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
-                };
-
-                // 先執行失效處理：移除此 gbmi 工作階段、關聯的 cook 工作階段，
-                // 以及所有其他關聯至同一 cook 嘗試的 gbmi 工作階段。 
-                // 下方的退款仍會使用先前已擷取的 item_needed payload。
-                deleteGbmiSessionsForCook(client, session.cookSessionId);
-                client.cook_sessions.delete(session.cookSessionId);
+                // 先執行失效處理：移除 cook 工作階段。下方退款仍會使用先前已擷取的 item_needed payload。
+                client.cook_sessions.delete(session_id);
+                void forgetCookSession(session_id);
 
                 const items = session.item_needed
                     .map(item => {

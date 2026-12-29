@@ -59,13 +59,6 @@ import {
  * @property {number} last_cook_time
  */
 
-/**
- * @typedef GbmiSession
- * @property {{ item: ItemKey, amount: number }[]} item_needed
- * @property {string} userId
- * @property {string} cookSessionId
- */
-
 class DogClient extends Client {
     constructor() {
         /** @type {import("discord.js").ClientOptions} */
@@ -150,9 +143,6 @@ class DogClient extends Client {
 
         /** @type {Collection<string, CookSession>} */
         this.cook_sessions = new Collection();
-
-        /** @type {Collection<string, GbmiSession>} */
-        this.gbmi_sessions = new Collection();
 
         /** @type {Collection<string, Locale>} */
         this.locales = new Collection();
