@@ -27,7 +27,6 @@ const cwd = process.cwd;
 const argv = process.argv.slice(2);
 const isBeta = (global.isBeta ?? argv.includes("--beta")) || argv.includes("-a");
 
-
 // Database
 const INDENT = 4;
 const database_folder = `${cwd()}/db`;
@@ -262,6 +261,14 @@ const musicSearchEngine = ["soundcloud"];
 
 // 限制最多只能有 {musicPlayingPlayerLimit} 個正在播放的音樂播放器 (player)
 const musicPlayingPlayerLimit = 50;
+
+// 音訊下載快取（直接 URL／附件落盤）
+const MUSIC_CACHE_DIR = join(temp_folder, "music");
+const MUSIC_CACHE_INDEX_PATH = join(MUSIC_CACHE_DIR, "index.json");
+const MUSIC_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024; // 100 MB
+const MUSIC_CACHE_MAX_BYTES = 1024 * 1024 * 1024; // 1 GB
+const MUSIC_CACHE_TTL_MS = 3600 * 1000; // 1 Hour
+const MUSIC_CACHE_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // 10 Mins
 
 // #endregion
 
@@ -650,6 +657,12 @@ export {
     // music
     musicSearchEngine,
     musicPlayingPlayerLimit,
+    MUSIC_CACHE_DIR,
+    MUSIC_CACHE_INDEX_PATH,
+    MUSIC_DOWNLOAD_MAX_BYTES,
+    MUSIC_CACHE_MAX_BYTES,
+    MUSIC_CACHE_TTL_MS,
+    MUSIC_CACHE_SWEEP_INTERVAL_MS,
 
     DOCS,
     INVITE_LINK,

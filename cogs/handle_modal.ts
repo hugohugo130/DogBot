@@ -28,7 +28,6 @@ import {
     isValidPlayBatchMode,
 } from "../slashcmd/music/playbatch.ts";
 import {
-    getAudioTitle,
     getQueue,
     IsSupportMusicURL,
     IsValidURL,
@@ -135,20 +134,13 @@ export const execute = async function (
 
                             const tracks = (await Promise.all(
                                 urls.map(async (url) => {
-                                    const [
-                                        track_name,
-                                        isSupportMusic,
-                                    ] = await Promise.all([
-                                        getAudioTitle(url),
-                                        IsSupportMusicURL(url),
-                                    ] as const);
+                                    const isSupportMusic = await IsSupportMusicURL(url);
 
                                     try {
                                         const result = await search_until(url, 1, {
                                             enable: true,
                                             URLOnly: true,
                                             isSupportMusic,
-                                            track_name,
                                         });
 
                                         return result?.[0] ?? null;
@@ -318,11 +310,7 @@ export const execute = async function (
                                     const url = att.url;                          //  |
                                     const duration: number = att.duration! * 1000 // -|
 
-                                    const track_name = (
-                                        await getAudioTitle(url)
-                                        || att.title
-                                        || att.name
-                                    );
+                                    const track_name = att.title || att.name;
 
                                     try {
                                         const result = await search_until(url, 1, {

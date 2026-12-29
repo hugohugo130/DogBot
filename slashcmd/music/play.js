@@ -37,7 +37,6 @@ import {
     URLAvaliable,
     GDriveDirectLink,
     IsSupportMusicURL,
-    getAudioTitle,
 } from "../../utils/music/music.js";
 import {
     formatMinutesSeconds,
@@ -325,18 +324,35 @@ export const playSlash = {
             return await interaction.editReply({ content: "", embeds: [embed] });
         };
 
-        const track_name = file
-            ? await getAudioTitle(custom_url_or_query) || file.title || file.name
-            : null;
+        const downloadNow = !!(
+            will_play_audio_url
+            && !isSupportMusic
+            && (file || direct_url === true)
+        );
 
         if (DEBUG) logger.debug(`正在搜尋曲目`);
-        const tracks = await search_until(custom_url_or_query, 25, {
-            enable: will_play_audio_url,
-            isSupportMusic,
-            URLOnly: direct_url === null ? !!file : direct_url, // direct_url 最優先，並且false可以覆蓋file為true
-            duration: custom_file_duration,
-            track_name,
-        });
+        let tracks;
+        try {
+            tracks = await search_until(custom_url_or_query, 25, {
+                enable: will_play_audio_url,
+                isSupportMusic,
+                URLOnly: direct_url === null ? !!file : direct_url, // direct_url 最優先，並且 false 可以覆蓋 file 為 true
+                duration: custom_file_duration,
+                track_name: custom_track_name,
+                downloadNow,
+                fallback_title: file ? (file.title || file.name) : null,
+            });
+        } catch (err) {
+            if (err && typeof err === "object" && "code" in err && err.code === "DOWNLOAD_FAILED") {
+                const embed = new EmbedBuilder()
+                    .setColor(embed_error_color)
+                    .setTitle(`${emoji_cross} | 無法下載音訊檔案`)
+                    .setDescription("下載音訊檔案失敗，請稍後再試或改用其他來源。")
+                    .setEmbedFooter(interaction);
+                return await interaction.editReply({ content: "", embeds: [embed] });
+            };
+            throw err;
+        };
 
         if (DEBUG) logger.debug(`搜到了${tracks.length}首曲目`);
 

@@ -29,6 +29,21 @@ import {
     IncomingMessage,
 } from "node:http";
 import {
+    createHash,
+} from "node:crypto";
+import {
+    join as pathJoin,
+} from "node:path";
+import {
+    mkdir as fsMkdir,
+    rename as fsRename,
+    rm as fsRm,
+    stat as fsStat,
+    readdir as fsReaddir,
+    writeFile as fsWriteFile,
+    open as fsOpen,
+} from "node:fs/promises";
+import {
     Collection,
     VoiceChannel,
     Guild,
@@ -39,6 +54,12 @@ import {
     musicSearchEngine,
     embed_error_color,
     embed_default_color,
+    MUSIC_CACHE_DIR,
+    MUSIC_CACHE_INDEX_PATH,
+    MUSIC_DOWNLOAD_MAX_BYTES,
+    MUSIC_CACHE_MAX_BYTES,
+    MUSIC_CACHE_TTL_MS,
+    MUSIC_CACHE_SWEEP_INTERVAL_MS,
 } from "../config.ts";
 import {
     get_emoji,
@@ -244,6 +265,494 @@ const fileStreamType = {
     "audio/opus": StreamType.Opus,
 };
 
+class AudioDownloadError extends Error {
+    constructor(message = "下載音訊檔案失敗") {
+        super(message);
+        this.name = "AudioDownloadError";
+        this.code = "DOWNLOAD_FAILED";
+    };
+};
+
+/**
+ * 以 URL 的 SHA-256 雜湊作為快取鍵。
+ * @param {string} url
+ * @returns {string}
+ */
+function cacheHashFor(url) {
+    return createHash("sha256").update(String(url)).digest("hex");
+};
+
+/** @typedef {{ hash: string, finalUrl: string, originalUrl: string, path: string, size: number, createdAt: number, lastUsedAt: number, expiresAt: number }} AudioDownloadCacheEntry */
+
+class AudioDownloadCache {
+    constructor() {
+        /** @type {Map<string, AudioDownloadCacheEntry>} */
+        this.entries = new Map();
+
+        /** @type {Map<string, Promise<AudioDownloadCacheEntry>>} */
+        this.inflight = new Map();
+
+        this.loaded = false;
+        this.sweepTimer = null;
+    };
+
+    async load() {
+        if (this.loaded) return;
+        this.loaded = true;
+
+        try {
+            await fsMkdir(MUSIC_CACHE_DIR, { recursive: true });
+        } catch { /* noop */ };
+
+        let parsed = null;
+        try {
+            const raw = await fsReadIndex();
+            if (raw) parsed = JSON.parse(raw);
+        } catch {
+            parsed = null;
+        };
+
+        if (!parsed || !Array.isArray(parsed.entries)) {
+            // 索引不存在或損毀：清除整個快取目錄並重建
+            if (parsed === null && await fsStatSafe(MUSIC_CACHE_INDEX_PATH)) {
+                await this.#wipeAll();
+            } else if (parsed && !Array.isArray(parsed.entries)) {
+                await this.#wipeAll();
+            };
+
+            this.entries.clear();
+            await this.#persistIndex();
+            this.#startSweepTimer();
+
+            return;
+        };
+
+        for (const entry of parsed.entries) {
+            if (
+                !entry
+                || typeof entry.hash !== "string"
+                || typeof entry.finalUrl !== "string"
+                || typeof entry.path !== "string"
+            ) continue;
+            if (!entry.path.startsWith(MUSIC_CACHE_DIR)) continue;
+            if (entry.hash !== cacheHashFor(entry.finalUrl)) continue;
+            if (!(await fsStatSafe(entry.path))) continue;
+
+            this.entries.set(entry.hash, {
+                hash: entry.hash,
+                finalUrl: entry.finalUrl,
+                originalUrl: typeof entry.originalUrl === "string" ? entry.originalUrl : entry.finalUrl,
+                path: entry.path,
+                size: Number.isFinite(entry.size) ? entry.size : 0,
+                createdAt: Number.isFinite(entry.createdAt) ? entry.createdAt : Date.now(),
+                lastUsedAt: Number.isFinite(entry.lastUsedAt) ? entry.lastUsedAt : Date.now(),
+                expiresAt: Number.isFinite(entry.expiresAt) ? entry.expiresAt : Date.now(),
+            });
+        };
+
+        await this.#sweep(true);
+        this.#startSweepTimer();
+    };
+
+    #startSweepTimer() {
+        if (this.sweepTimer) return;
+
+        this.sweepTimer = setInterval(() => {
+            this.#sweep().catch(() => { /* noop */ });
+        }, MUSIC_CACHE_SWEEP_INTERVAL_MS);
+
+        this.sweepTimer.unref();
+    };
+
+    async #wipeAll() {
+        try {
+            const names = await fsReaddir(MUSIC_CACHE_DIR);
+            for (const name of names) {
+                await fsRm(pathJoin(MUSIC_CACHE_DIR, name), { recursive: true, force: true }).catch(() => { /* noop */ });
+            };
+        } catch { /* noop */ };
+
+        this.entries.clear();
+    };
+
+    async #persistIndex() {
+        const payload = JSON.stringify({
+            entries: [...this.entries.values()].map(e => ({
+                hash: e.hash,
+                finalUrl: e.finalUrl,
+                originalUrl: e.originalUrl,
+                path: e.path,
+                size: e.size,
+                createdAt: e.createdAt,
+                lastUsedAt: e.lastUsedAt,
+                expiresAt: e.expiresAt,
+            })),
+        });
+
+        const tmp = `${MUSIC_CACHE_INDEX_PATH}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        try {
+            await fsWriteFile(tmp, payload, "utf8");
+            await fsRename(tmp, MUSIC_CACHE_INDEX_PATH);
+        } catch {
+            await fsRm(tmp, { force: true }).catch(() => { /* noop */ });
+        };
+    };
+
+    /** @param {AudioDownloadCacheEntry} entry */
+    #isInUse(entry) {
+        if (this.inflight.has(entry.hash) || this.inflight.has(cacheHashFor(entry.finalUrl)) || this.inflight.has(cacheHashFor(entry.originalUrl))) return true;
+
+        for (const queue of queues.values()) {
+            const candidates = [];
+            if (queue.currentTrack) candidates.push(queue.currentTrack);
+            candidates.push(...queue.tracks);
+
+            for (const track of candidates) {
+                if (track?.cachedHash === entry.hash) return true;
+                if (track?.url && (track.url === entry.finalUrl || track.url === entry.originalUrl)) return true;
+            };
+        };
+
+        return false;
+    };
+
+    async #sweep(skipPersist = false) {
+        await this.load();
+        let changed = false;
+        const now = Date.now();
+
+        for (const entry of [...this.entries.values()]) {
+            if (entry.expiresAt <= now && !this.#isInUse(entry)) {
+                await fsRm(entry.path, { force: true }).catch(() => { /* noop */ });
+                this.entries.delete(entry.hash);
+
+                changed = true;
+            } else if (!(await fsStatSafe(entry.path))) {
+                this.entries.delete(entry.hash);
+                changed = true;
+            };
+        };
+
+        await this.#evictOverCap(null, true);
+
+        if (changed && !skipPersist) await this.#persistIndex();
+        else if (changed) await this.#persistIndex();
+    };
+
+    /**
+     * @param {string | null} exceptHash
+     * @param {boolean} [fromSweep]
+     */
+    async #evictOverCap(exceptHash, fromSweep = false) {
+        let total = 0;
+        for (const entry of this.entries.values()) total += entry.size;
+
+        if (total <= MUSIC_CACHE_MAX_BYTES) return;
+
+        const candidates = [...this.entries.values()]
+            .filter(e => e.hash !== exceptHash && !this.#isInUse(e))
+            .sort((a, b) => a.lastUsedAt - b.lastUsedAt);
+
+        for (const entry of candidates) {
+            if (total <= MUSIC_CACHE_MAX_BYTES) break;
+            await fsRm(entry.path, { force: true }).catch(() => { /* noop */ });
+            this.entries.delete(entry.hash);
+            total -= entry.size;
+        };
+
+        if (!fromSweep) await this.#persistIndex();
+    };
+
+    /**
+     * @param {string} url
+     * @returns {Promise<AudioDownloadCacheEntry | null>}
+     */
+    async #getCachedEntry(url) {
+        await this.load();
+        const hash = cacheHashFor(url);
+        const entry = this.entries.get(hash);
+
+        if (!entry) return null;
+
+        if (!(await fsStatSafe(entry.path))) {
+            this.entries.delete(hash);
+            await this.#persistIndex();
+            return null;
+        };
+
+        const now = Date.now();
+        if (entry.expiresAt <= now && !this.#isInUse(entry)) {
+            await fsRm(entry.path, { force: true }).catch(() => { /* noop */ });
+            this.entries.delete(hash);
+            await this.#persistIndex();
+            return null;
+        };
+
+        entry.lastUsedAt = now;
+        entry.expiresAt = now + MUSIC_CACHE_TTL_MS;
+        await this.#persistIndex();
+
+        return entry;
+    };
+
+    /**
+     * @param {string} originalUrl
+     * @returns {Promise<AudioDownloadCacheEntry>}
+     */
+    async download(originalUrl) {
+        if (typeof originalUrl !== "string" || !originalUrl) throw new AudioDownloadError();
+
+        const inflightKey = cacheHashFor(originalUrl);
+        const existing = this.inflight.get(inflightKey);
+        if (existing) return existing;
+
+        const promise = this.#doDownload(originalUrl);
+        this.inflight.set(inflightKey, promise);
+
+        try {
+            return await promise;
+        } finally {
+            this.inflight.delete(inflightKey);
+        };
+    };
+
+    /** @param {string} hash */
+    async touch(hash) {
+        const entry = this.entries.get(hash);
+        if (!entry || !(await fsStatSafe(entry.path))) return;
+
+        entry.lastUsedAt = Date.now();
+        entry.expiresAt = Date.now() + MUSIC_CACHE_TTL_MS;
+
+        await this.#persistIndex();
+    };
+
+    /** @param {string} originalUrl */
+    async prefetch(originalUrl) {
+        try {
+            await this.download(originalUrl);
+        } catch (err) {
+            if (DEBUG) logger.debug(`[audio-cache] 預下載失敗: ${err instanceof Error ? err.message : String(err)}`);
+        };
+    };
+
+    /**
+     * @param {string} originalUrl
+     * @returns {Promise<AudioDownloadCacheEntry>}
+     */
+    async #doDownload(originalUrl) {
+        if (!(await isSafeURL(originalUrl))) throw new AudioDownloadError("Unsafe URL blocked");
+        let currentUrl = originalUrl;
+        let response = null;
+
+        for (let redirectCount = 0; redirectCount <= 5; redirectCount++) {
+            if (!(await isSafeURL(currentUrl))) throw new AudioDownloadError("Unsafe URL blocked");
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 30_000);
+
+            try {
+                response = await axios.get(currentUrl, {
+                    headers: { "User-Agent": USER_AGENT, "Accept": "audio/*,*/*;q=0.8" },
+                    responseType: "stream",
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                    signal: controller.signal,
+                });
+            } catch {
+                clearTimeout(timer);
+                throw new AudioDownloadError();
+            } finally {
+                clearTimeout(timer);
+            };
+
+            if ([301, 302, 303, 307, 308].includes(response.status)) {
+                response.data?.destroy?.();
+                const location = response.headers["location"];
+                if (!location) throw new AudioDownloadError();
+                currentUrl = new URL(location, currentUrl).href;
+                if (redirectCount >= 5) throw new AudioDownloadError();
+                continue;
+            };
+
+            if (response.status !== 200) {
+                response.data?.destroy?.();
+                throw new AudioDownloadError();
+            };
+
+            break;
+        };
+
+        if (!response || response.status !== 200) throw new AudioDownloadError();
+
+        const finalUrl = currentUrl;
+        const cached = await this.#getCachedEntry(finalUrl);
+        if (cached) {
+            response.data?.destroy?.();
+            return cached;
+        };
+
+        const declaredLength = Number(response.headers["content-length"]);
+        if (Number.isFinite(declaredLength) && declaredLength > MUSIC_DOWNLOAD_MAX_BYTES) {
+            response.data?.destroy?.();
+            throw new AudioDownloadError();
+        };
+
+        const hash = cacheHashFor(finalUrl);
+        if (DEBUG) logger.debug(`url: ${finalUrl} | hash: ${hash}`);
+        const partialPath = pathJoin(MUSIC_CACHE_DIR, `.tmp-${hash}-${Math.random().toString(36).slice(2)}`);
+        const finalPath = pathJoin(MUSIC_CACHE_DIR, hash);
+
+        let received = 0;
+        let exceeded = false;
+        const fileStream = createWriteStream(partialPath);
+        const source = response.data;
+
+        await (/** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+            const onData = (/** @type {Buffer} */ chunk) => {
+                received += chunk.length;
+                if (received > MUSIC_DOWNLOAD_MAX_BYTES) {
+                    exceeded = true;
+                    try { source.destroy(); } catch { /* noop */ };
+                    try { fileStream.destroy(); } catch { /* noop */ };
+                    reject(new AudioDownloadError());
+                };
+            };
+
+            const onError = () => {
+                source.off("data", onData);
+                reject(new AudioDownloadError());
+            };
+
+            source.on("data", onData);
+            source.on("error", onError);
+
+            fileStream.on("error", onError);
+            fileStream.on("finish", () => {
+                source.off("data", onData);
+                source.off("error", onError);
+                resolve();
+            });
+
+            source.pipe(fileStream);
+        })).catch(async (err) => {
+            try { source.destroy(); } catch { /* noop */ };
+            try { fileStream.destroy(); } catch { /* noop */ };
+
+            await fsRm(partialPath, { force: true }).catch(() => { /* noop */ });
+
+            throw err;
+        }));
+        if (exceeded) {
+            await fsRm(partialPath, { force: true }).catch(() => { /* noop */ });
+
+            throw new AudioDownloadError();
+        };
+
+        // 落盤後驗證確實為音訊
+        try {
+            const probe = await readFileHead(partialPath, 32 * 1024);
+            const detected = probe ? await fileTypeFromBuffer(probe) : undefined;
+
+            if (detected && detected.mime && !detected.mime.startsWith("audio/") && !detected.mime.startsWith("video/")) {
+                await fsRm(partialPath, { force: true }).catch(() => { /* noop */ });
+                throw new AudioDownloadError();
+            };
+        } catch (err) {
+            if (err instanceof AudioDownloadError) throw err;
+            // 讀取驗證失敗時視為無法確認，刪除並拒絕
+            await fsRm(partialPath, { force: true }).catch(() => { /* noop */ });
+            throw new AudioDownloadError();
+        };
+
+        if (await fsStatSafe(finalPath)) {
+            await fsRm(partialPath, { force: true }).catch(() => { /* noop */ });
+
+            const cachedExisting = await this.#getCachedEntry(finalUrl);
+            if (cachedExisting) return cachedExisting;
+
+            throw new AudioDownloadError();
+        };
+
+        await fsRename(partialPath, finalPath);
+        const entry = {
+            hash,
+            finalUrl,
+            originalUrl,
+            path: finalPath,
+            size: received,
+            createdAt: Date.now(),
+            lastUsedAt: Date.now(),
+            expiresAt: Date.now() + MUSIC_CACHE_TTL_MS,
+        };
+
+        this.entries.set(hash, entry);
+        await this.#evictOverCap(hash);
+        await this.#persistIndex();
+
+        return entry;
+    };
+};
+
+const audioDownloadCache = new AudioDownloadCache();
+
+/**
+ * 讀取快取索引原始內容；失敗回傳 null。
+ * @returns {Promise<string | null>}
+ */
+async function fsReadIndex() {
+    try {
+        const data = await fsOpen(MUSIC_CACHE_INDEX_PATH, "r").then(async (handle) => {
+            try {
+                const buf = Buffer.alloc(1024 * 1024);
+                const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+                return buf.subarray(0, bytesRead).toString("utf8");
+            } finally {
+                await handle.close();
+            };
+        });
+
+        return data;
+    } catch {
+        return null;
+    };
+};
+
+/**
+ * 安全 stat：僅回傳檔案資訊，否則回傳 null。
+ * @param {string} path
+ * @returns {Promise<import("node:fs").Stats | null>}
+ */
+async function fsStatSafe(path) {
+    try {
+        const st = await fsStat(path);
+        return st.isFile() ? st : null;
+    } catch {
+        return null;
+    };
+};
+
+/**
+ * 讀取檔案開頭片段供型別判定；失敗回傳 null。
+ * @param {string} path
+ * @param {number} maxBytes
+ * @returns {Promise<Buffer | null>}
+ */
+async function readFileHead(path, maxBytes) {
+    try {
+        const handle = await fsOpen(path, "r");
+        try {
+            const buf = Buffer.alloc(Math.min(maxBytes, 32 * 1024));
+            const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+            return bytesRead > 0 ? buf.subarray(0, bytesRead) : null;
+        } finally {
+            await handle.close();
+        };
+    } catch {
+        return null;
+    };
+};
+
 /**
  * 只保留串流解析實際需要的 transcodings，丟棄 user / publisher_metadata 等大物件。
  * @param {unknown} value
@@ -292,6 +801,12 @@ class MusicTrack {
 
         /** @type {string | null} */
         this.streamType = null;
+
+        /** @type {string | null} */
+        this.cachedPath = null;
+
+        /** @type {string | null} */
+        this.cachedHash = null;
 
         // 只保留 transcodings 投影；其餘原始回應（user / publisher_metadata 等）不入記憶體
         this.original_track = projectSoundCloudTrack(original_track);
@@ -382,18 +897,54 @@ class MusicTrack {
     };
 
     /**
+     * 取得可直接餵給 createAudioResource 的輸入：
+     * 引擎串流（SoundCloud 等）回傳 stream；其餘以 URL 下載的曲目回傳已落盤檔案路徑。
+     * @returns {Promise<{ kind: "stream", stream: Readable, fileType: string | null } | { kind: "file", path: string }>}
+     */
+    async getPlaybackInput() {
+        const engine = await getMusicEngine(this.source);
+        if (typeof engine?.getAudioStream === "function") {
+            const [stream, fileType] = await this.prepareStream(true);
+            return { kind: "stream", stream, fileType };
+        };
+
+        if (!this.url) throw new Error("無法取得串流：缺少 URL");
+        if (this.cachedPath && this.cachedHash && await fsStatSafe(this.cachedPath)) {
+            // 快取命中：刷新 TTL 並重用
+            await audioDownloadCache.touch(this.cachedHash);
+            return { kind: "file", path: this.cachedPath };
+        };
+
+        const entry = await audioDownloadCache.download(this.url);
+        this.cachedPath = entry.path;
+        this.cachedHash = entry.hash;
+
+        if (!this.duration) {
+            const probed = await probeLocalAudioFile(entry.path);
+            if (probed?.durationMs) this.duration = probed.durationMs;
+        };
+
+        return {
+            kind: "file",
+            path: entry.path,
+        };
+    };
+
+    /**
      * @param {string | null} [filename]
      * @returns {Promise<[string, string]>}
      */
     async saveFile(filename = null) {
         if (!filename) filename = `${this.uuid}.mp3`;
 
-        const [stream, streamType] = await this.prepareStream();
+        const input = await this.getPlaybackInput();
+        if (input.kind === "file") return [input.path, ""];
+
         const fileStream = createWriteStream(filename);
-        stream.pipe(fileStream);
+        input.stream.pipe(fileStream);
 
         return new Promise((resolve, reject) => {
-            fileStream.on("finish", () => resolve([filename, streamType]));
+            fileStream.on("finish", () => resolve([filename, input.fileType ?? ""]));
             fileStream.on("error", reject);
         });
     };
@@ -686,6 +1237,10 @@ class MusicQueue {
     addTrack(track, insert_at = null) {
         if (insert_at !== null && insert_at !== undefined) {
             this.tracks.splice(Math.max(0, insert_at), 0, track);
+
+            if (Math.max(0, insert_at) === 0 && track.source === "audio" && track.url) {
+                audioDownloadCache.prefetch(track.url).catch(() => { /* noop */ });
+            };
         } else {
             this.tracks.push(track);
         };
@@ -838,19 +1393,30 @@ class MusicQueue {
             let resource;
 
             if (DEBUG) this.debug("fetching stream");
-            const [originalAudioStream, fileType] = await track.prepareStream(true);
-            if (DEBUG) this.debug(`got stream, type: ${fileType}`);
 
-            resource = createAudioResource(
-                originalAudioStream,
-                {
-                    inputType: fileStreamType[fileType] || StreamType.Arbitrary,
-                },
-            );
+            const input = await track.getPlaybackInput();
+            if (input.kind === "file") {
+                if (DEBUG) this.debug("got cached file, type: file path");
+
+                resource = createAudioResource(input.path);
+            } else {
+                if (DEBUG) this.debug(`got stream, type: ${input.fileType}`);
+
+                resource = createAudioResource(
+                    input.stream,
+                    {
+                        inputType: (input.fileType && fileStreamType[input.fileType]) || StreamType.Arbitrary,
+                    },
+                );
+            };
 
             if (DEBUG) this.debug("gonna play the audio resource");
             this.player.play(resource);
             this.player.unpause();
+
+            if (this.tracks.length > 0 && this.tracks[0].source === "audio" && this.tracks[0].url) {
+                audioDownloadCache.prefetch(this.tracks[0].url).catch(() => { /* noop */ });
+            };
 
             if (this.currentTrack && this.currentTrack !== track) {
                 // 前一首已不再播放，清除其 transcodings 投影與串流
@@ -1324,7 +1890,6 @@ async function fixStructure(objects) {
         id = String(id);
 
         const track = new MusicTrack({ id, title, url, duration, thumbnail, author, source, stream, original_track });
-        if (id?.startsWith?.("audio/")) await track.prepareStream(true);
 
         fixedObjects.push(track);
     };
@@ -1342,14 +1907,7 @@ async function fixStructure(objects) {
  */
 async function getAudioFileData(url, stream = false, title = null) {
     const uri = url.split("/").pop()?.split("?")[0];
-
-    const response = await axios.get(url);
-    const content_disposition = response.headers["content-disposition"];
-    const match = content_disposition?.match(/filename="(.+)"/);
-
-    await response.data?.destroy?.();
-
-    const filename = title || await getAudioTitle(url) || match?.[1] || uri || "unknown";
+    const filename = title || uri || "unknown";
 
     return {
         id: `a${generateSessionId(8)}${Date.now().toFixed(5)}`,
@@ -1684,22 +2242,37 @@ async function getStream({ track, url, source, engine: injectedEngine }) {
  * @param {boolean} [customURLData.URLOnly]
  * @param {number | null} [customURLData.duration]
  * @param {string | null} [customURLData.track_name]
+ * @param {boolean} [customURLData.downloadNow]
+ * @param {string | null} [customURLData.fallback_title]
  * @returns {Promise<(MusicTrack)[]>}
  */
-async function search_until(query, amount = 25, { enable: customURL = false, isSupportMusic = false, URLOnly = false, duration: file_duration = null, track_name = null } = {}) {
+async function search_until(query, amount = 25, { enable: customURL = false, isSupportMusic = false, URLOnly = false, duration: file_duration = null, track_name = null, downloadNow = false, fallback_title = null } = {}) {
     let results = [];
 
     if (customURL && !isSupportMusic) {
-        const url = await get_redirected_url(query);
-        if (DEBUG) logger.debug(`given track_name: ${track_name}`)
+        if (downloadNow) {
+            const entry = await audioDownloadCache.download(query);
+            const [
+                probed,
+                audioData,
+            ] = await Promise.all([
+                probeLocalAudioFile(entry.path),
+                getAudioFileData(query, true, null),
+            ]);
 
-        const [audioData, duration] = await Promise.all([
-            getAudioFileData(url, true),
-            file_duration || getAudioDuration(url),
-        ]);
+            audioData.title = track_name || probed?.title || fallback_title || audioData.title;
+            audioData.duration = probed?.durationMs || file_duration || 0;
 
-        if (duration) audioData.duration = duration;
-        if (track_name) audioData.title = track_name;
+            const fixed = (await fixStructure([audioData]))[0];
+            fixed.cachedPath = entry.path;
+            fixed.cachedHash = entry.hash;
+
+            return [fixed];
+        };
+
+        const audioData = await getAudioFileData(query, true, null);
+        audioData.title = track_name || fallback_title || audioData.title;
+        if (file_duration) audioData.duration = file_duration;
 
         const fixed_audioData = (await fixStructure([audioData]))[0];
 
@@ -1915,6 +2488,60 @@ async function IsFFprobeInstalled() {
 };
 
 /**
+ * 以 ffprobe 探測本地音訊檔案的時長與標題；失敗回傳 null。
+ * @param {string} path
+ * @param {number} [timeoutMs]
+ * @returns {Promise<{ durationMs: number | null, title: string | null } | null>}
+ */
+async function probeLocalAudioFile(path, timeoutMs = 15000) {
+    if (!(await IsFFprobeInstalled())) return null;
+    if (typeof path !== "string" || !path) return null;
+
+    return new Promise((resolve) => {
+        const args = [
+            "-v", "quiet",
+            "-print_format", "json",
+            "-show_entries", "format=duration",
+            "-show_entries", "format_tags=title",
+            path,
+        ];
+
+        const proc = spawn("ffprobe", args);
+        let stdout = "";
+        const timer = setTimeout(() => {
+            try { proc.kill("SIGKILL"); } catch { /* noop */ }
+        }, timeoutMs);
+
+        proc.stdout.on("data", (data) => { stdout += data; });
+        proc.on("close", (code) => {
+            clearTimeout(timer);
+            if (code !== 0) {
+                resolve(null);
+                return;
+            };
+
+            try {
+                const parsed = JSON.parse(stdout);
+                const dur = parseFloat(parsed?.format?.duration);
+                const title = typeof parsed?.format?.tags?.title === "string" ? parsed.format.tags.title : null;
+
+                resolve({
+                    durationMs: Number.isFinite(dur) ? dur * 1000 : null,
+                    title,
+                });
+            } catch {
+                resolve(null);
+            };
+        });
+
+        proc.on("error", () => {
+            clearTimeout(timer);
+            resolve(null);
+        });
+    });
+};
+
+/**
  * @param {string} url
  * @param {number} [timeoutMs]
  * @returns {Promise<number | null>} returns 0 if FFprobe is not installed
@@ -2122,6 +2749,8 @@ export {
     URLAvaliable,
     IsFFprobeInstalled,
     getAudioDuration,
+    probeLocalAudioFile,
+    audioDownloadCache,
     noMusicIsPlayingEmbed,
     youHaveToJoinVC_Embed,
     MusicQueue,
