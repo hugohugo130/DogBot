@@ -1685,7 +1685,7 @@ export async function execute(client, int) {
                             .setDescription(`請重新執行熔鍊指令`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.editReply({ embeds: [embed], components: [] });
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (session.userId !== user.id) {
@@ -1695,7 +1695,7 @@ export async function execute(client, int) {
                             .setTitle(`${emoji_cross} | 這不是你的熔鍊會話`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.editReply({ embeds: [embed], components: [] });
+                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     const [_, rpg_data, smelt_data, emoji_cross] = await Promise.all([
