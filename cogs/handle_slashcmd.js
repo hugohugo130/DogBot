@@ -242,15 +242,16 @@ const execute = async function (client, interaction) {
 
             if (missingPermText !== "") {
                 try {
-                    if (!interaction.replied || !interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+                    if (!interaction.replied && !interaction.deferred) await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-                    return await interaction.followUp({
+                    await interaction.followUp({
                         content: missingPermText.slice(0, 2000),
                         flags: MessageFlags.Ephemeral,
                     });
                 } catch {
                     // 忽略所有錯誤 :D
                 };
+                return;
             };
         };
 
