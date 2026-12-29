@@ -1156,7 +1156,13 @@ class MusicQueue {
                                 return;
                             };
 
-                            await this.play(this.currentTrack);
+                            try {
+                                const played = await this.play(this.currentTrack);
+                                if (!played) await this.nextTrack();
+                            } catch (err) {
+                                logger.error(`[${this.guildID}] 播放曲目 \`${this.currentTrack.title}\` 失敗，已跳過: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+                                await this.nextTrack();
+                            };
                             break;
                         }
 
@@ -1169,8 +1175,11 @@ class MusicQueue {
                             // currentTrack不會出現在this.tracks裡面
                             if (this.currentTrack) this.addTrack(this.currentTrack);
 
-                            const firstTrackInQueue = this.tracks.shift();
-                            if (firstTrackInQueue) await this.play(firstTrackInQueue);
+                            const played = await this.playNextFromQueue();
+                            if (!played && !this.destroying && this.tracks.length === 0) {
+                                if (this.is247) this.stopPlaying(true);
+                                else this.destroy();
+                            };
                             break;
                         }
 
@@ -1182,8 +1191,12 @@ class MusicQueue {
 
                             const related = await this.#getAutoRecommendation();
                             if (related) {
-                                await this.play(related);
-                                break;
+                                try {
+                                    const played = await this.play(related);
+                                    if (played) break;
+                                } catch (err) {
+                                    logger.error(`[${this.guildID}] 播放自動推薦曲目失敗: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+                                };
                             };
 
                             // 無推薦可播：24/7 模式只停播並保留語音連線，否則銷毀佇列
@@ -1303,6 +1316,34 @@ class MusicQueue {
     };
 
     /**
+     * 依序嘗試播放佇列中的曲目，失敗的曲目會被跳過。
+     * @returns {Promise<MusicTrack | null>} 成功開始播放的曲目
+     */
+    async playNextFromQueue() {
+        while (this.tracks.length > 0) {
+            if (this.destroying) return null;
+
+            const nextTrack = this.tracks.shift();
+            if (!nextTrack) continue;
+
+            try {
+                const played = await this.play(nextTrack);
+                if (played) return played;
+
+                // play() 把曲目退回佇列開頭（play_lock）時，先讓目前播放結束後再處理
+                if (this.tracks[0] === nextTrack) return null;
+                if (this.destroying) return null;
+            } catch (err) {
+                logger.error(`[${this.guildID}] 播放曲目 \`${nextTrack.title}\` 失敗，已跳過: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+                try { nextTrack.clearOriginalTrack(); } catch { /* noop */ };
+                continue;
+            };
+        };
+
+        return null;
+    };
+
+    /**
      * @param {MusicTrack[]} tracks
      * @param {boolean} [playifPossible]
      * @returns {Promise<number>} number of tracks added
@@ -1317,8 +1358,10 @@ class MusicQueue {
                         added++;
                         continue;
                     };
-                } catch {
-                    // 回退到加入隊列
+                } catch (err) {
+                    logger.error(`[${this.guildID}] 播放曲目 \`${track.title}\` 失敗，已跳過: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+                    try { track.clearOriginalTrack(); } catch { /* noop */ };
+                    continue;
                 };
 
                 this.addTrack(track);
@@ -1511,24 +1554,25 @@ class MusicQueue {
      */
     async nextTrack() {
         const old_track = this.currentTrack;
-        let new_track = null;
 
         if (this.tracks.length > 0) {
-            const firstTrackInQueue = this.tracks.shift();
+            const new_track = await this.playNextFromQueue();
 
-            if (firstTrackInQueue) new_track = await this.play(firstTrackInQueue);
-            if (!new_track) new_track = this.currentTrack;
-        } else if (this.is247) {
+            if (new_track) return [old_track, new_track];
+            if (this.destroying) return [old_track, null];
+            // play_lock 把曲目退回佇列，等目前播放結束後會再次進入 nextTrack
+            if (this.tracks.length > 0) return [old_track, this.currentTrack];
+        };
+
+        if (this.is247) {
             // 24/7 模式：只停止播放，保留佇列與語音連線以便掛語音
             this.stopPlaying(true);
             return [old_track, null];
-        } else {
-            // 佇列已耗盡：銷毀佇列並斷開語音連線
-            this.destroy();
-            return [old_track, null];
         };
 
-        return [old_track, new_track];
+        // 佇列已耗盡或全部播放失敗：銷毀佇列並斷開語音連線
+        this.destroy();
+        return [old_track, null];
     };
 
     isSubscriptionValid = () => {
