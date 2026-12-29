@@ -9,6 +9,25 @@ import {
 } from "../utils/file.js";
 import EmbedBuilder from "../utils/customs/embedBuilder.js";
 import DogClient from "../utils/customs/client.js";
+import {
+    get_logger,
+} from "../utils/logger.js";
+
+const logger = get_logger();
+
+/**
+ * @param {import("discord.js").VoiceBasedChannel | null} channel
+ * @param {import("discord.js").MessageCreateOptions} payload
+ */
+async function sendNotification(channel, payload) {
+    if (!channel || !channel.isSendable?.()) return;
+
+    try {
+        await channel.send(payload);
+    } catch (error) {
+        logger.error(`語音通知發送失敗 (${channel.id}): ${error instanceof Error ? error.message : String(error)}`);
+    };
+};
 
 export const name = Events.VoiceStateUpdate;
 
@@ -38,7 +57,7 @@ export async function execute(_client, oldState, newState) {
             .setDescription(`:inbox_tray: ${member.toString()}`)
             .setTimestamp();
 
-        await channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+        await sendNotification(channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
 
     } else if (
         oldState.channel !== null
@@ -51,7 +70,7 @@ export async function execute(_client, oldState, newState) {
             .setDescription(`:outbox_tray: ${member.toString()}`)
             .setTimestamp();
 
-        await channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] })
+        await sendNotification(channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] })
 
     } else if (
         oldState.channel !== null
@@ -66,13 +85,13 @@ export async function execute(_client, oldState, newState) {
             .setDescription(`:arrows_counterclockwise: ${member.toString()} (:outbox_tray: ➜ ${after_channel.toString()})`)
             .setTimestamp();
 
-        await before_channel.send({ embeds: [before_embed], flags: [MessageFlags.SuppressNotifications] });
+        await sendNotification(before_channel, { embeds: [before_embed], flags: [MessageFlags.SuppressNotifications] });
 
         const after_embed = new EmbedBuilder()
             .setColor(Colors.Blue)
             .setDescription(`:arrows_counterclockwise: ${member.toString()} (${before_channel.toString()} ➜ :inbox_tray:`)
             .setTimestamp();
 
-        await after_channel.send({ embeds: [after_embed], flags: [MessageFlags.SuppressNotifications] });
+        await sendNotification(after_channel, { embeds: [after_embed], flags: [MessageFlags.SuppressNotifications] });
     };
 };
