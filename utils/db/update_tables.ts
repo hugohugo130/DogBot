@@ -103,6 +103,50 @@ async function runQueryStatements(
     });
 };
 
+function formatErrorMessage(err: unknown): string {
+    return err instanceof Error ? err.message : String(err);
+};
+
+type ReadStatement = {
+    label: string;
+    sql: string;
+};
+
+/**
+ * 先以單次請求批次讀取；若批次失敗，改為逐項執行。
+ * 逐項模式下單一語句失敗只會讓該項結果為 undefined，不影響其他讀取結果。
+ */
+async function runReadStatements(
+    client: PoolClient,
+    statements: ReadStatement[],
+    logger: ReturnType<typeof get_logger>,
+): Promise<(StatementResult | undefined)[]> {
+    try {
+        const results = await runQueryStatements(
+            client,
+            statements.map((statement) => statement.sql).join(";\n") + ";",
+        );
+        if (results.length === statements.length) return results;
+        logger.warn(
+            `批次讀取資料庫結構回傳數量不符（預期 ${statements.length}，實際 ${results.length}），改為逐項讀取`,
+        );
+    } catch (err) {
+        logger.warn(`批次讀取資料庫結構失敗，改為逐項讀取: ${formatErrorMessage(err)}`);
+    };
+
+    const results: (StatementResult | undefined)[] = [];
+    for (const statement of statements) {
+        try {
+            const [result] = await runQueryStatements(client, statement.sql);
+            results.push(result);
+        } catch (err) {
+            logger.error(`讀取${statement.label}失敗: ${formatErrorMessage(err)}`);
+            results.push(undefined);
+        };
+    };
+    return results;
+};
+
 /* ------------------------------------------------------------------ */
 /* deparse 工具                                                        */
 /* ------------------------------------------------------------------ */
@@ -347,6 +391,112 @@ async function parseTableCreateSql(
     };
 };
 
+type ExpectedCreateStatement = {
+    table_name: SQLTable;
+    sql: string;
+};
+
+type ExpectedAlterStatement = {
+    table_name: SQLTable;
+    constraint_name: string;
+    sql: string;
+};
+
+type ExpectedSchemaPlan = {
+    sql: string;
+    selectSql: string;
+    createStatements: ExpectedCreateStatement[];
+    alterStatements: ExpectedAlterStatement[];
+};
+
+type SavepointResult =
+    | { ok: true }
+    | { ok: false; error: unknown };
+
+async function runStatementInSavepoint(
+    client: PoolClient,
+    savepoint: string,
+    sql: string,
+): Promise<SavepointResult> {
+    await client.query(`SAVEPOINT ${savepoint}`);
+    try {
+        await client.query(sql);
+    } catch (error) {
+        await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        await client.query(`RELEASE SAVEPOINT ${savepoint}`);
+        return { ok: false, error };
+    };
+    await client.query(`RELEASE SAVEPOINT ${savepoint}`);
+    return { ok: true };
+};
+
+/**
+ * 批次建立暫存 schema 失敗時的逐項退路：
+ * 以 savepoint 隔離每個 CREATE TABLE / ALTER TABLE，單項失敗只記錄並跳過。
+ */
+async function collectExpectedConstraintsIsolated(
+    client: PoolClient,
+    plan: ExpectedSchemaPlan,
+    logger: ReturnType<typeof get_logger>,
+): Promise<StatementResult | undefined> {
+    try {
+        await client.query(`DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`);
+    } catch (err) {
+        logger.error(`清理暫存 schema ${CHECK_SCHEMA} 失敗: ${formatErrorMessage(err)}`);
+        return undefined;
+    };
+
+    try {
+        await client.query("BEGIN");
+        await client.query(`CREATE SCHEMA ${CHECK_SCHEMA}`);
+        await client.query(`SET LOCAL search_path TO ${CHECK_SCHEMA}, public`);
+    } catch (err) {
+        logger.error(`建立暫存 schema ${CHECK_SCHEMA} 失敗: ${formatErrorMessage(err)}`);
+        try { await client.query("ROLLBACK"); } catch { /* ignore */ };
+        return undefined;
+    };
+
+    try {
+        for (const [index, statement] of plan.createStatements.entries()) {
+            const result = await runStatementInSavepoint(
+                client,
+                `sp_expected_create_${index}`,
+                statement.sql,
+            );
+            if (!result.ok) {
+                logger.error(
+                    `建立暫存表 ${statement.table_name} 失敗: ${formatErrorMessage(result.error)}`,
+                );
+            };
+        };
+
+        for (const [index, statement] of plan.alterStatements.entries()) {
+            const result = await runStatementInSavepoint(
+                client,
+                `sp_expected_alter_${index}`,
+                statement.sql,
+            );
+            if (!result.ok) {
+                logger.error(
+                    `建立暫存約束 ${statement.table_name}.${statement.constraint_name} 失敗: ${formatErrorMessage(result.error)}`,
+                );
+            };
+        };
+
+        const [selectResult] = await runQueryStatements(client, plan.selectSql);
+        return selectResult;
+    } catch (err) {
+        logger.error(`建立約束比對資料失敗: ${formatErrorMessage(err)}`);
+        return undefined;
+    } finally {
+        try {
+            await client.query("ROLLBACK");
+        } catch (err) {
+            logger.error(`還原暫存 schema ${CHECK_SCHEMA} 失敗: ${formatErrorMessage(err)}`);
+        };
+    };
+};
+
 /* ------------------------------------------------------------------ */
 /* 主流程                                                              */
 /* ------------------------------------------------------------------ */
@@ -402,29 +552,49 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
         const columnsByTable = new Map<string, Set<string>>();
         const actualConstraintsByTable = new Map<string, Map<string, string>>();
         const existingIndexNames = new Set<string>();
+        let existingTablesReadOk = true;
+        let columnsReadOk = true;
+        let constraintsReadOk = true;
+        let indexesReadOk = true;
 
         if (candidateTables.length > 0) {
             const tableArray = sqlTextArray(candidateTables);
-            const readStatements = [
-                `SELECT name, to_regclass(name) IS NOT NULL AS table_exists
-                 FROM unnest(${tableArray}) AS name`,
-                `SELECT table_name, column_name
-                 FROM information_schema.columns
-                 WHERE table_schema = current_schema()
-                     AND table_name = ANY(${tableArray})`,
-                `SELECT c.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS def
-                 FROM pg_constraint con
-                 JOIN pg_class c ON c.oid = con.conrelid
-                 JOIN pg_namespace n ON n.oid = c.relnamespace
-                 WHERE n.nspname = current_schema()
-                     AND c.relname = ANY(${tableArray})`,
-                `SELECT indexname
-                 FROM pg_indexes
-                 WHERE schemaname = current_schema()
-                     AND indexname = ANY(${sqlTextArray([...candidateIndexNames])})`,
+            const readStatements: ReadStatement[] = [
+                {
+                    label: "資料表存在狀態",
+                    sql: `SELECT name, to_regclass(name) IS NOT NULL AS table_exists
+                     FROM unnest(${tableArray}) AS name`,
+                },
+                {
+                    label: "欄位",
+                    sql: `SELECT table_name, column_name
+                     FROM information_schema.columns
+                     WHERE table_schema = current_schema()
+                         AND table_name = ANY(${tableArray})`,
+                },
+                {
+                    label: "約束",
+                    sql: `SELECT c.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS def
+                     FROM pg_constraint con
+                     JOIN pg_class c ON c.oid = con.conrelid
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = current_schema()
+                         AND c.relname = ANY(${tableArray})`,
+                },
+                {
+                    label: "索引",
+                    sql: `SELECT indexname
+                     FROM pg_indexes
+                     WHERE schemaname = current_schema()
+                         AND indexname = ANY(${sqlTextArray([...candidateIndexNames])})`,
+                },
             ];
 
-            const readResults = await runQueryStatements(client, readStatements.join(";\n") + ";");
+            const readResults = await runReadStatements(client, readStatements, logger);
+            existingTablesReadOk = readResults[0] !== undefined;
+            columnsReadOk = readResults[1] !== undefined;
+            constraintsReadOk = readResults[2] !== undefined;
+            indexesReadOk = readResults[3] !== undefined;
 
             for (const row of readResults[0]?.rows ?? []) {
                 const name = asString(row.name);
@@ -460,6 +630,11 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
                 const indexName = asString(row.indexname);
                 if (indexName) existingIndexNames.add(indexName);
             };
+
+            // 個別讀取失敗時，只跳過依賴該資料的寫入階段，其餘結構更新照常進行。
+            if (!existingTablesReadOk || !columnsReadOk || !constraintsReadOk || !indexesReadOk) {
+                clearProgress();
+            };
         };
 
         const processedTables: [SQLTable, ParsedTableInfo][] = [];
@@ -477,7 +652,7 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
 
         /* ---------- 2. 預算約束 body／暫存 schema 批次 SQL ---------- */
         const bodiesByTable = new Map<string, Map<string, string>>();
-        const alterStatements: string[] = [];
+        const alterStatements: ExpectedAlterStatement[] = [];
 
         for (const [table_name, info] of processedTables) {
             const tableElts = asAstArray(info.createBody!.tableElts);
@@ -496,18 +671,20 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
                 // buildCheckSchema 已建好 PK / UNIQUE，這裡只補其餘約束
                 const contype = asString(constraint.contype);
                 if (contype !== "CONSTR_PRIMARY" && contype !== "CONSTR_UNIQUE") {
-                    alterStatements.push(
-                        `ALTER TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} ADD ${body}`,
-                    );
+                    alterStatements.push({
+                        table_name,
+                        constraint_name: name,
+                        sql: `ALTER TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} ADD ${body}`,
+                    });
                 };
             };
 
             if (bodies.size > 0) bodiesByTable.set(table_name, bodies);
         };
 
-        let expectedScript: string | undefined;
+        let expectedPlan: ExpectedSchemaPlan | undefined;
         if (bodiesByTable.size > 0) {
-            const createTableSqls: string[] = [];
+            const createStatements: ExpectedCreateStatement[] = [];
             for (const [table_name, meta] of entries) {
                 if (meta.CREATE === undefined) continue;
                 const info = parsedTables.get(table_name);
@@ -529,9 +706,10 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
                     eltSqls.push(await renderConstraint(conEl, info.version));
                 };
 
-                createTableSqls.push(
-                    `CREATE TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} (${eltSqls.join(", ")})`,
-                );
+                createStatements.push({
+                    table_name,
+                    sql: `CREATE TABLE ${CHECK_SCHEMA}.${quoteIdent(table_name)} (${eltSqls.join(", ")})`,
+                });
             };
 
             const expectedTables = [...bodiesByTable.keys()];
@@ -542,21 +720,44 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
                 WHERE n.nspname = ${quoteLiteral(CHECK_SCHEMA)}
                     AND c.relname = ANY(${sqlTextArray(expectedTables)})`;
 
-            expectedScript = [
-                `DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`,
-                "BEGIN",
-                `CREATE SCHEMA ${CHECK_SCHEMA}`,
-                `SET LOCAL search_path TO ${CHECK_SCHEMA}, public`,
-                ...createTableSqls,
-                ...alterStatements,
+            expectedPlan = {
+                sql: [
+                    `DROP SCHEMA IF EXISTS ${CHECK_SCHEMA} CASCADE`,
+                    "BEGIN",
+                    `CREATE SCHEMA ${CHECK_SCHEMA}`,
+                    `SET LOCAL search_path TO ${CHECK_SCHEMA}, public`,
+                    ...createStatements.map((statement) => statement.sql),
+                    ...alterStatements.map((statement) => statement.sql),
+                    selectSql,
+                    "ROLLBACK",
+                ].join(";\n") + ";",
                 selectSql,
-                "ROLLBACK",
-            ].join(";\n") + ";";
+                createStatements,
+                alterStatements,
+            };
         };
 
         /* ---------- 3. 逐項處理（罕見漂移寫入維持順序與逐項 log） ---------- */
         let expectedRan = false;
         const expectedDefsByTable = new Map<string, Map<string, string>>();
+        const collectExpectedDefs = (selectResult: StatementResult | undefined) => {
+            for (const row of selectResult?.rows ?? []) {
+                const tableName = asString(row.table_name);
+                const conname = asString(row.conname);
+                const def = asString(row.def);
+                if (!tableName || !conname || !def) continue;
+
+                const bodies = bodiesByTable.get(tableName);
+                if (!bodies?.has(conname)) continue;
+
+                let expectedMap = expectedDefsByTable.get(tableName);
+                if (!expectedMap) {
+                    expectedMap = new Map<string, string>();
+                    expectedDefsByTable.set(tableName, expectedMap);
+                };
+                expectedMap.set(conname, def);
+            };
+        };
 
         for (const [table_name, info] of processedTables) {
             const tableElts = asAstArray(info.createBody!.tableElts);
@@ -565,64 +766,56 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
             const version = info.version;
 
             /* ---------- 3.1 補上缺少的欄位 ---------- */
-            const existingColumns = columnsByTable.get(table_name) ?? new Set<string>();
-            for (const colEl of columnElts) {
-                const columnDef = asAstNode(colEl.ColumnDef);
-                if (!columnDef) continue;
-                const colName = asString(columnDef.colname);
-                if (!colName) continue;
-                if (existingColumns.has(colName)) continue;
+            if (columnsReadOk) {
+                const existingColumns = columnsByTable.get(table_name) ?? new Set<string>();
+                for (const colEl of columnElts) {
+                    const columnDef = asAstNode(colEl.ColumnDef);
+                    if (!columnDef) continue;
+                    const colName = asString(columnDef.colname);
+                    if (!colName) continue;
+                    if (existingColumns.has(colName)) continue;
 
-                if (isLoggerDebug()) {
-                    logger.info(`表 ${table_name} 補上欄位: ${colName}`);
-                } else {
-                    updateProgress(`補欄位: ${table_name}.${colName}`);
-                };
+                    if (isLoggerDebug()) {
+                        logger.info(`表 ${table_name} 補上欄位: ${colName}`);
+                    } else {
+                        updateProgress(`補欄位: ${table_name}.${colName}`);
+                    };
 
-                try {
-                    const colSql = await renderColumn(colEl, version);
-                    await client.query(
-                        `ALTER TABLE ${quoteIdent(table_name)} ADD COLUMN ${colSql}`,
-                    );
-                    stats.columnsAdded++;
-                } catch (err) {
-                    clearProgress();
-                    logger.error(
-                        err instanceof Error
-                            ? `表 ${table_name} 新增欄位 ${colName} 失敗: ${err.message}`
-                            : String(err),
-                    );
+                    try {
+                        const colSql = await renderColumn(colEl, version);
+                        await client.query(
+                            `ALTER TABLE ${quoteIdent(table_name)} ADD COLUMN ${colSql}`,
+                        );
+                        stats.columnsAdded++;
+                    } catch (err) {
+                        clearProgress();
+                        logger.error(
+                            err instanceof Error
+                                ? `表 ${table_name} 新增欄位 ${colName} 失敗: ${err.message}`
+                                : String(err),
+                        );
+                    };
                 };
             };
 
             /* ---------- 3.2 補上／更新約束 ---------- */
             // 首次進入約束處理時才執行暫存 schema（避免沒約束時白花往返）
-            if (!expectedRan && constraintElts.length > 0 && expectedScript) {
+            if (!expectedRan && constraintsReadOk && constraintElts.length > 0 && expectedPlan) {
+                const plan = expectedPlan;
+                expectedRan = true;
                 try {
-                    const expectedResults = await runQueryStatements(client, expectedScript);
+                    const expectedResults = await runQueryStatements(client, plan.sql);
                     const selectResult = expectedResults.find((r) => r.command === "SELECT");
-
-                    for (const row of selectResult?.rows ?? []) {
-                        const tableName = asString(row.table_name);
-                        const conname = asString(row.conname);
-                        const def = asString(row.def);
-                        if (!tableName || !conname || !def) continue;
-
-                        const bodies = bodiesByTable.get(tableName);
-                        if (!bodies?.has(conname)) continue;
-
-                        let expectedMap = expectedDefsByTable.get(tableName);
-                        if (!expectedMap) {
-                            expectedMap = new Map<string, string>();
-                            expectedDefsByTable.set(tableName, expectedMap);
-                        };
-                        expectedMap.set(conname, def);
-                    };
+                    collectExpectedDefs(selectResult);
                 } catch (err) {
                     try { await client.query("ROLLBACK"); } catch { /* ignore */ };
-                    throw err;
+                    logger.warn(
+                        `批次建立約束比對資料失敗，改為逐項處理: ${formatErrorMessage(err)}`,
+                    );
+
+                    const selectResult = await collectExpectedConstraintsIsolated(client, plan, logger);
+                    collectExpectedDefs(selectResult);
                 };
-                expectedRan = true;
             };
 
             // 3.2a. 先唸一下 AST 裡哪些約束沒有名字（PG 無法自動對應）
@@ -686,32 +879,34 @@ export async function update_tables(ignore: Set<SQLTable> = new Set()): Promise<
             };
 
             /* ---------- 3.3 補上缺少的索引 ---------- */
-            for (const indexBody of info.indexBodies) {
-                const indexName = asString(indexBody.idxname);
-                if (!indexName) {
-                    clearProgress();
-                    logger.warn(`表 ${table_name} 有無法辨識名稱的索引`);
-                    continue;
-                };
-                if (existingIndexNames.has(indexName)) continue;
+            if (indexesReadOk) {
+                for (const indexBody of info.indexBodies) {
+                    const indexName = asString(indexBody.idxname);
+                    if (!indexName) {
+                        clearProgress();
+                        logger.warn(`表 ${table_name} 有無法辨識名稱的索引`);
+                        continue;
+                    };
+                    if (existingIndexNames.has(indexName)) continue;
 
-                if (isLoggerDebug()) {
-                    logger.info(`表 ${table_name} 補上索引: ${indexName}`);
-                } else {
-                    updateProgress(`補索引: ${table_name}.${indexName}`);
-                };
+                    if (isLoggerDebug()) {
+                        logger.info(`表 ${table_name} 補上索引: ${indexName}`);
+                    } else {
+                        updateProgress(`補索引: ${table_name}.${indexName}`);
+                    };
 
-                try {
-                    const indexSql = await deparseStmt({ IndexStmt: indexBody }, version);
-                    await client.query(indexSql);
-                    stats.indexesAdded++;
-                } catch (err) {
-                    clearProgress();
-                    logger.error(
-                        err instanceof Error
-                            ? `表 ${table_name} 新增索引 ${indexName} 失敗: ${err.message}`
-                            : String(err),
-                    );
+                    try {
+                        const indexSql = await deparseStmt({ IndexStmt: indexBody }, version);
+                        await client.query(indexSql);
+                        stats.indexesAdded++;
+                    } catch (err) {
+                        clearProgress();
+                        logger.error(
+                            err instanceof Error
+                                ? `表 ${table_name} 新增索引 ${indexName} 失敗: ${err.message}`
+                                : String(err),
+                        );
+                    };
                 };
             };
         };
