@@ -1168,7 +1168,7 @@ const rpg_commands = {
             return await message.reply({ embeds: [embed] });
         };
 
-        const amount_str = args[1];
+        const amount_str = args[1] ?? "1";
         const amount = (amount_str === "all"
             ? item_exist.amount
             : parseInt(amount_str.replace(/\D/g, ""))) || 0;
