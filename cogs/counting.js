@@ -21,9 +21,11 @@ import DogClient from "../utils/customs/client.js";
  * @returns {number | null}
  */
 function getNumberFromMessage(message) {
-    const content = message.content.split(" ")[0];
+    const content = message.content.split(/\s+/)[0];
 
-    return parseInt(content) || null;
+    if (!/^\d+$/.test(content)) return null;
+
+    return Number(content) || null;
 };
 
 /**
