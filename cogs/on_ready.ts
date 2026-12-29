@@ -55,6 +55,9 @@ export async function execute(client: DogClient) {
     await restoreAllSessions(client);
     logger.info(`✅ Restored sessions`);
 
+    await restoreAllMusicStates(client);
+    logger.info(`✅ Restored music states`);
+
     const schedules = await run_schedule(client);
     logger.info(`✅ Loaded ${schedules} schedules`);
 
@@ -78,6 +81,4 @@ export async function execute(client: DogClient) {
         }),
         checkDBFilesDefault(client),
     ]);
-
-    await restoreAllMusicStates(client);
 };
