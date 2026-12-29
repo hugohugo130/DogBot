@@ -1349,6 +1349,8 @@ class MusicQueue {
         try {
             if (DEBUG) this.debug(`- triggered play() | going to play ${track.title}`);
 
+            if (this.destroying) return null;
+
             if (!this.connection && this.voiceChannel) {
                 if (!this.guild) this.guild = await get_guild(this.guildID);
                 if (!this.guild) {
@@ -1356,6 +1358,8 @@ class MusicQueue {
 
                     return null;
                 };
+
+                if (this.destroying) return null;
 
                 const connection = getVoiceConnection(this.guildID)
                     || joinVoiceChannel({
@@ -1395,6 +1399,11 @@ class MusicQueue {
             if (DEBUG) this.debug("fetching stream");
 
             const input = await track.getPlaybackInput();
+            if (this.destroying) {
+                if (input.kind === "stream") input.stream.destroy?.();
+                return null;
+            };
+
             if (input.kind === "file") {
                 if (DEBUG) this.debug("got cached file, type: file path");
 
