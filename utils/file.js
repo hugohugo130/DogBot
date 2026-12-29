@@ -251,7 +251,7 @@ async function readJson(path) {
 };
 
 /**
- * Write a json file asynchronously
+ * Write a json file asynchronously (atomic temp-file + rename)
  * @param {string} path
  * @param {string | object} data
  * @param {((this: unknown, key: string, value: unknown) => unknown)} [replacer]
@@ -260,7 +260,45 @@ async function readJson(path) {
 async function writeJson(path, data, replacer) {
     data = stringify(data, replacer);
 
-    await writeFile(path, data, true);
+    const dir = dirname(path);
+    if (!(await exists(dir))) {
+        await mkdir(dir, { recursive: true });
+    };
+
+    const tempPath = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try {
+        await fsp.writeFile(tempPath, data);
+        await fsp.rename(tempPath, path);
+    } catch (err) {
+        await fsp.rm(tempPath, { force: true }).catch(() => { });
+        throw err;
+    };
+};
+
+const fileLocks = new Map();
+
+/**
+ * Serialize read-modify-write operations on the same file.
+ * @template T
+ * @param {string} file_path
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
+ */
+async function withFileLock(file_path, fn) {
+    const key = full_path(file_path);
+    const previous = fileLocks.get(key) ?? Promise.resolve();
+    let release = () => { };
+    /** @type {Promise<void>} */
+    const current = new Promise((resolve) => { release = () => { resolve(); }; });
+    fileLocks.set(key, current);
+
+    await previous;
+    try {
+        return await fn();
+    } finally {
+        release();
+        if (fileLocks.get(key) === current) fileLocks.delete(key);
+    };
 };
 
 /**
@@ -419,47 +457,49 @@ async function loadData(guildID = null, mode = 0) {
  * @throws {Error}
  */
 async function saveData(guildID, guildData) {
-    const database_emptyeg = /** @type {import("./config").GuildDatabase} */ (find_default_value("database.json", {}));
+    return await withFileLock(database_file, async () => {
+        const database_emptyeg = /** @type {import("./config").GuildDatabase} */ (find_default_value("database.json", {}));
 
-    /** @type {{ [k: string]: import("./config").GuildDatabase }} */
-    let data = {};
+        /** @type {{ [k: string]: import("./config").GuildDatabase }} */
+        let data = {};
 
-    if (await exists(database_file)) {
-        data = /** @type {{ [k: string]: import("./config").GuildDatabase }} */(await readJson(database_file));
-    };
+        if (await exists(database_file)) {
+            data = /** @type {{ [k: string]: import("./config").GuildDatabase }} */(await readJson(database_file));
+        };
 
-    if (!(guildID in data)) {
-        data[guildID] = database_emptyeg;
-    };
+        if (!(guildID in data)) {
+            data[guildID] = database_emptyeg;
+        };
 
-    data[guildID] = { ...data[guildID], ...guildData };
-    data[guildID] = order_data(data[guildID], database_emptyeg)
+        data[guildID] = { ...data[guildID], ...guildData };
+        data[guildID] = order_data(data[guildID], database_emptyeg)
 
-    // 增加重試機制
-    let retries = 3;
-    let lastError = null;
+        // 增加重試機制
+        let retries = 3;
+        let lastError = null;
 
-    while (retries > 0) {
-        try {
-            await writeJson(database_file, data);
-            break;
-        } catch (error) {
-            lastError = error;
-            retries--;
-            if (retries > 0) {
-                await asleep(1000);
+        while (retries > 0) {
+            try {
+                await writeJson(database_file, data);
+                break;
+            } catch (error) {
+                lastError = error;
+                retries--;
+                if (retries > 0) {
+                    await asleep(1000);
+                };
             };
         };
-    };
 
-    if (retries === 0) {
-        throw lastError;
-    };
+        if (retries === 0) {
+            throw lastError;
+        };
 
-    const cacheManager = getCacheManager();
+        const cacheManager = getCacheManager();
 
-    // 更新緩存
-    cacheManager.set(CacheTypes.GUILD, guildID, data[guildID]);
+        // 更新緩存
+        cacheManager.set(CacheTypes.GUILD, guildID, data[guildID]);
+    });
 };
 
 /*
@@ -578,32 +618,34 @@ async function load_shop_data(userid) {
  * @param {import("./config").RpgShop} shop_data
  */
 async function save_shop_data(userid, shop_data) {
-    const shop_emptyeg = /** @type {import("./config").RpgShop} */ (find_default_value("rpg_shop.json", {}));
+    await withFileLock(rpg_shop_file, async () => {
+        const shop_emptyeg = /** @type {import("./config").RpgShop} */ (find_default_value("rpg_shop.json", {}));
 
-    /** @type {{ [k: string]: import("./config").RpgShop}} */
-    let data = {};
-    if (await exists(rpg_shop_file)) {
-        data = await readJson(rpg_shop_file);
-    };
+        /** @type {{ [k: string]: import("./config").RpgShop}} */
+        let data = {};
+        if (await exists(rpg_shop_file)) {
+            data = await readJson(rpg_shop_file);
+        };
 
-    if (!data[userid]) {
-        data[userid] = shop_emptyeg;
-    };
+        if (!data[userid]) {
+            data[userid] = shop_emptyeg;
+        };
 
-    data[userid] = { ...data[userid], ...shop_data };
+        data[userid] = { ...data[userid], ...shop_data };
 
-    // 清除數量為0的物品
-    if (data[userid].items) {
-        for (const [item, itemData] of Object.entries(data[userid].items)) {
-            if (itemData.amount <= 0) {
-                delete data[userid].items[/** @type {import("./rpg").ItemKey} */ (item)];
+        // 清除數量為0的物品
+        if (data[userid].items) {
+            for (const [item, itemData] of Object.entries(data[userid].items)) {
+                if (itemData.amount <= 0) {
+                    delete data[userid].items[/** @type {import("./rpg").ItemKey} */ (item)];
+                };
             };
         };
-    };
 
-    data[userid] = order_data(data[userid], shop_emptyeg);
+        data[userid] = order_data(data[userid], shop_emptyeg);
 
-    await writeShopFile(data);
+        await writeShopFile(data);
+    });
 };
 
 const shopLocks = new Map();
@@ -700,21 +742,23 @@ async function load_farm_data(userid) {
  * @param {import("./config").RpgFarm} farm_data
  */
 async function save_farm_data(userid, farm_data) {
-    const farm_emptyeg = /** @type {import("./config").RpgFarm} */ (find_default_value("rpg_farm.json", {}));
+    await withFileLock(rpg_farm_file, async () => {
+        const farm_emptyeg = /** @type {import("./config").RpgFarm} */ (find_default_value("rpg_farm.json", {}));
 
-    /** @type {{ [k: string]: import("./config").RpgFarm }} */
-    let data = {};
-    if (await exists(rpg_farm_file)) {
-        data = await readJson(rpg_farm_file);
-    };
+        /** @type {{ [k: string]: import("./config").RpgFarm }} */
+        let data = {};
+        if (await exists(rpg_farm_file)) {
+            data = await readJson(rpg_farm_file);
+        };
 
-    if (!data[userid]) {
-        data[userid] = farm_emptyeg;
-    };
+        if (!data[userid]) {
+            data[userid] = farm_emptyeg;
+        };
 
-    data[userid] = { ...data[userid], ...farm_data };
+        data[userid] = { ...data[userid], ...farm_data };
 
-    await writeJson(rpg_farm_file, data);
+        await writeJson(rpg_farm_file, data);
+    });
 };
 
 /**
@@ -735,12 +779,14 @@ async function load_bake_data(userId) {
  * @param {import("../slashcmd/game/rpg/bake.js").BakeItemData[]} bake_data - The bake data
  */
 async function save_bake_data(userId, bake_data) {
-    /** @type {{ [k: string]: import("../slashcmd/game/rpg/bake.js").BakeItemData[] }} */
-    const currentData = await readJson(bake_data_file);
+    await withFileLock(bake_data_file, async () => {
+        /** @type {{ [k: string]: import("../slashcmd/game/rpg/bake.js").BakeItemData[] }} */
+        const currentData = await readJson(bake_data_file);
 
-    currentData[userId] = bake_data;
+        currentData[userId] = bake_data;
 
-    await writeJson(bake_data_file, currentData);
+        await writeJson(bake_data_file, currentData);
+    });
 };
 
 /**
@@ -761,11 +807,13 @@ async function load_smelt_data(userId) {
  * @returns {Promise<void>}
  */
 async function save_smelt_data(userId, data) {
-    const currentData = await readJson(smelt_data_file);
+    await withFileLock(smelt_data_file, async () => {
+        const currentData = await readJson(smelt_data_file);
 
-    currentData[userId] = data;
+        currentData[userId] = data;
 
-    await writeJson(smelt_data_file, currentData);
+        await writeJson(smelt_data_file, currentData);
+    });
 };
 
 /*
