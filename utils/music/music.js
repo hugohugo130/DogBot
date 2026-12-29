@@ -2563,8 +2563,19 @@ async function IsSupportMusicURL(url) {
  * @returns {string | null} null if URL is invalid
  */
 function GDriveDirectLink(sharingURL) {
-    const idExtractor = /\/d\/(.+?)(?:\/|#|\?|$)/;
-    const result = idExtractor.exec(sharingURL);
+    let url;
+    try {
+        url = new URL(sharingURL);
+    } catch {
+        return null;
+    };
+
+    if (!["drive.google.com", "docs.google.com"].includes(url.hostname.toLowerCase())) {
+        return null;
+    };
+
+    const idExtractor = /\/d\/([A-Za-z0-9_-]{10,})(?:\/|$)/;
+    const result = idExtractor.exec(url.pathname);
 
     if (!result) {
         return null;
