@@ -49,6 +49,7 @@ async function mentions_users(message, idOnly = false) {
 
             if (userID.startsWith("<@") && userID.endsWith(">")) {
                 userID = userID.slice(2, -1);
+                if (userID.startsWith("!")) userID = userID.slice(1);
             };
 
             return userID.trim();
