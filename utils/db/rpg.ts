@@ -763,9 +763,10 @@ export async function save_user_privacy(userid: string, privacy: string[]): Prom
     const table_name = "rpg_user_privacy" as const satisfies SQLTable;
 
     const client = await connectPool();
-    await client.begin();
 
     try {
+        await client.begin();
+
         // 先清空該使用者的所有隱私設定
         await client.query(`
             DELETE FROM ${table_name}
@@ -788,7 +789,9 @@ export async function save_user_privacy(userid: string, privacy: string[]): Prom
 
         await client.commit();
     } catch (error) {
-        await client.rollback();
+        try {
+            await client.rollback();
+        } catch { /* 保留原始錯誤 */ };
         throw error;
     } finally {
         client.release();
