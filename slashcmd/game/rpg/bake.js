@@ -162,7 +162,7 @@ async function bake_bake(interaction, userId, item_id, amount, client, mode = 1)
     if (item_missing.length > 0) {
         const embed = await notEnoughItemEmbed(item_missing, interaction, client);
 
-        if (mode === 0) {
+        if (mode === 1) {
             await interaction.editReply({ embeds: [embed], components: [] });
         } else {
             await interaction.followUp({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
@@ -534,11 +534,22 @@ export const bakeSlash = {
 
                     await interaction.deferReply();
 
+                    let handled = false;
                     for (const [index, item] of items.entries()) {
                         const amount = amounts[index];
                         if (!amount) continue;
 
+                        handled = true;
                         await bake_bake(interaction, userId, item, amount, client, index === 0 ? 1 : 2);
+                    };
+
+                    if (!handled) {
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 沒有可以烘烤的食物`)
+                            .setEmbedFooter(interaction);
+
+                        await interaction.editReply({ embeds: [embed] });
                     };
 
                     break;
