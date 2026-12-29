@@ -86,6 +86,8 @@ export const dvoiceSlash = {
                     content: `${emoji_cross} | 你缺少了這些權限: ${missPermText}`,
                     flags: MessageFlags.Ephemeral,
                 });
+
+                return;
             };
         };
 
