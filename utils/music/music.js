@@ -572,7 +572,11 @@ class AudioDownloadCache {
                 response.data?.destroy?.();
                 const location = response.headers["location"];
                 if (!location) throw new AudioDownloadError();
-                currentUrl = new URL(location, currentUrl).href;
+                try {
+                    currentUrl = new URL(location, currentUrl).href;
+                } catch {
+                    throw new AudioDownloadError();
+                };
                 if (redirectCount >= 5) throw new AudioDownloadError();
                 continue;
             };
@@ -609,12 +613,34 @@ class AudioDownloadCache {
         let exceeded = false;
         const fileStream = createWriteStream(partialPath);
         const source = response.data;
+        /** @type {NodeJS.Timeout | null} */
+        let bodyTimer = null;
+
+        const clearBodyTimer = () => {
+            if (bodyTimer) {
+                clearTimeout(bodyTimer);
+                bodyTimer = null;
+            };
+        };
 
         await (/** @type {Promise<void>} */ (new Promise((resolve, reject) => {
+            const onTimeout = () => {
+                try { source.destroy(); } catch { /* noop */ };
+                try { fileStream.destroy(); } catch { /* noop */ };
+                reject(new AudioDownloadError("Download body timeout"));
+            };
+
+            const armBodyTimer = () => {
+                clearBodyTimer();
+                bodyTimer = setTimeout(onTimeout, 30_000);
+            };
+
             const onData = (/** @type {Buffer} */ chunk) => {
+                armBodyTimer();
                 received += chunk.length;
                 if (received > MUSIC_DOWNLOAD_MAX_BYTES) {
                     exceeded = true;
+                    clearBodyTimer();
                     try { source.destroy(); } catch { /* noop */ };
                     try { fileStream.destroy(); } catch { /* noop */ };
                     reject(new AudioDownloadError());
@@ -622,15 +648,18 @@ class AudioDownloadCache {
             };
 
             const onError = () => {
+                clearBodyTimer();
                 source.off("data", onData);
                 reject(new AudioDownloadError());
             };
 
+            armBodyTimer();
             source.on("data", onData);
             source.on("error", onError);
 
             fileStream.on("error", onError);
             fileStream.on("finish", () => {
+                clearBodyTimer();
                 source.off("data", onData);
                 source.off("error", onError);
                 resolve();
@@ -638,6 +667,7 @@ class AudioDownloadCache {
 
             source.pipe(fileStream);
         })).catch(async (err) => {
+            clearBodyTimer();
             try { source.destroy(); } catch { /* noop */ };
             try { fileStream.destroy(); } catch { /* noop */ };
 
