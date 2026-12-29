@@ -135,6 +135,10 @@ import {
     forgetPlayBatchFileSession,
 } from "../../utils/session_persistence.ts";
 import {
+    attemptCookSessionRefund,
+    stripRefundedCookSession,
+} from "../../utils/session_cleanup.ts";
+import {
     getBotInfoEmbed,
     getChannelInfoEmbedRows,
     getMsgInfoContainer
@@ -2955,14 +2959,57 @@ export async function execute(client, int) {
                 };
 
                 if (Date.now() - last_cook_time > cookSessionInactivityTTL) {
+                    // 逾時：建立時已扣取食材與煤炭，須先退回，成功才刪除 session
+                    // 刪除在退款前同步執行以防與 purge 競態重複退款；失敗時剝除已退回項目後保留 session 供重試
+
                     client.cook_sessions.delete(sessionId);
+                    const refundResult = await attemptCookSessionRefund(session);
+
+                    if (!refundResult.success && !refundResult.noRefundNeeded && !refundResult.invalid) {
+                        if (refundResult.refunded.length > 0 && stripRefundedCookSession(session, refundResult.refunded)) {
+                            client.cook_sessions.set(sessionId, session);
+
+                            const emoji_cross = await get_emoji("crosS", client);
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 退回失敗`)
+                                .setDescription(`退回烹飪食材失敗，請稍後再試`)
+                                .setEmbedFooter(interaction);
+
+                            return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                        };
+
+                        if (refundResult.refunded.length === 0 && refundResult.failed.some((entry) => entry && typeof entry.item === "string" && entry.item.length > 0 && typeof entry.amount === "number" && Number.isSafeInteger(entry.amount) && entry.amount > 0)) {
+                            client.cook_sessions.set(sessionId, session);
+
+                            const emoji_cross = await get_emoji("crosS", client);
+                            const embed = new EmbedBuilder()
+                                .setColor(embed_error_color)
+                                .setTitle(`${emoji_cross} | 退回失敗`)
+                                .setDescription(`退回烹飪食材失敗，請稍後再試`)
+                                .setEmbedFooter(interaction);
+
+                            return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                        };
+                    };
+
+                    if (refundResult.invalid) {
+                        void forgetCookSession(sessionId);
+                        const emoji_cross = await get_emoji("crosS", client);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 烹飪會話已過期`)
+                            .setDescription(`請重新執行烹飪指令`)
+                            .setEmbedFooter(interaction);
+                        return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                    };
+
                     void forgetCookSession(sessionId);
                     const emoji_cross = await get_emoji("crosS", client);
-
                     const embed = new EmbedBuilder()
                         .setColor(embed_error_color)
                         .setTitle(`${emoji_cross} | 烹飪會話已過期`)
-                        .setDescription(`請重新執行烹飪指令`)
+                        .setDescription(`已退回烹飪所需的物品，請重新執行烹飪指令`)
                         .setEmbedFooter(interaction);
 
                     return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
@@ -3050,8 +3097,64 @@ export async function execute(client, int) {
                     return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
                 };
 
-                // 先執行失效處理：移除 cook 工作階段。下方退款仍會使用先前已擷取的 item_needed payload。
+                // 取消烹飪：建立時已扣取食材與煤炭，須先退回，成功才刪除 session
+                // 刪除在退款前同步執行以防與 purge 競態重複退款；失敗時剝除已退回項目後保留 session 供重試
+
                 client.cook_sessions.delete(session_id);
+                const refundResult = await attemptCookSessionRefund(session);
+
+                if (!refundResult.success && !refundResult.noRefundNeeded && !refundResult.invalid) {
+                    if (refundResult.refunded.length > 0 && stripRefundedCookSession(session, refundResult.refunded)) {
+                        client.cook_sessions.set(session_id, session);
+
+                        const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 退回失敗`)
+                            .setDescription(`${emoji_panic} 退回烹飪食材失敗，請稍後再試`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                    };
+
+                    if (refundResult.refunded.length === 0 && refundResult.failed.some((entry) => entry && typeof entry.item === "string" && entry.item.length > 0 && typeof entry.amount === "number" && Number.isSafeInteger(entry.amount) && entry.amount > 0)) {
+                        client.cook_sessions.set(session_id, session);
+
+                        const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
+                        const embed = new EmbedBuilder()
+                            .setColor(embed_error_color)
+                            .setTitle(`${emoji_cross} | 退回失敗`)
+                            .setDescription(`${emoji_panic} 退回烹飪食材失敗，請稍後再試`)
+                            .setEmbedFooter(interaction);
+
+                        return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                    };
+
+                    // 剝除後無待退回項目或僅剩無法退款的項目：清除並記錄
+                    void forgetCookSession(session_id);
+                    const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_error_color)
+                        .setTitle(`${emoji_cross} | 退回失敗`)
+                        .setDescription(`${emoji_panic} 退回烹飪食材失敗，請稍後再試`)
+                        .setEmbedFooter(interaction);
+
+                    return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                };
+
+                if (refundResult.invalid) {
+                    void forgetCookSession(session_id);
+
+                    const [emoji_cross, emoji_panic] = await get_emojis(["crosS", "panic"], client);
+                    const embed = new EmbedBuilder()
+                        .setColor(embed_error_color)
+                        .setTitle(`${emoji_cross} | 退回失敗`)
+                        .setDescription(`${emoji_panic} 會話已過期`)
+                        .setEmbedFooter(interaction);
+
+                    return await interaction.reply({ embeds: [embed], components: [], flags: MessageFlags.Ephemeral });
+                };
+
                 void forgetCookSession(session_id);
 
                 const items = session.item_needed
@@ -3060,9 +3163,7 @@ export async function execute(client, int) {
                         const amount = item.amount;
 
                         return { name, amount };
-                    })
-
-                const inventory = await load_inventory(user.id);
+                    });
 
                 const [
                     /* discarded */,
@@ -3072,7 +3173,6 @@ export async function execute(client, int) {
                     interaction.message.delete(),
                     interaction.deferReply({ flags: MessageFlags.Ephemeral }),
                     get_emoji("check", client),
-                    ...items.map(({ name, amount }) => inventory.add_item(name, amount)),
                 ]);
 
                 const itemsStr = items
