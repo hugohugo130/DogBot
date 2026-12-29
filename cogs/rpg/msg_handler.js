@@ -122,6 +122,9 @@ import {
     addCategorizedFields,
     addInventoryFields,
 } from "../../utils/rpg/categorize.ts";
+import {
+    findSimilarCommands,
+} from "../../utils/rpg/similar_command.ts";
 import EmbedBuilder from "../../utils/customs/embedBuilder.js";
 import DogClient from "../../utils/customs/client.js";
 
@@ -2913,28 +2916,15 @@ async function rpg_handler({ client, message, bypass_rpg_check = false, bypass_b
     const cmd_data = rpg_commands[command];
 
     if (!cmd_data) {
-        const commands = Object.keys(rpg_commands);
         const emoji_cross = await get_emoji("crosS", client);
 
-        const firstChar = command.charAt(0);
-        const similarCommands = [... new Set( // 完成下述操作後 去重
-            commands
-                .filter((cmd) => {
-                    return (
-                        cmd.startsWith(firstChar) // 以 firstChar 開頭的指令
-                    );
-                })
-                .map((cmd) => {
-                    const will_redirect = cmd in redirect_data;
-
-                    if (will_redirect) { // 如果目前的指令會導向到新的指令
-                        return redirect_data[cmd]; // 則改成新的指令
-                        // 可能導致重複指令，則故此去重
-                    };
-
-                    return cmd;
-                }),
-        )];
+        const similarCommands = findSimilarCommands(
+            command,
+            [
+                ...Object.keys(rpg_commands).map(cmd => ({ command: cmd, resolvesTo: cmd })),
+                ...Object.entries(redirect_data).map(([cmd, target]) => ({ command: cmd, resolvesTo: target })),
+            ],
+        );
 
         if (similarCommands.length === 0) return null;
 
@@ -2950,7 +2940,7 @@ async function rpg_handler({ client, message, bypass_rpg_check = false, bypass_b
             .filter(cmd => {
                 const argumentsLength = args.join("|").length;
                 const commandLength = `${cmd}|`.length;
-                return baseCustomIDLength + argumentsLength + commandLength <= customIDMaxLength;
+                return (baseCustomIDLength + argumentsLength + commandLength) <= customIDMaxLength;
             })
             .map(cmd => {
                 const argsStr = args.length

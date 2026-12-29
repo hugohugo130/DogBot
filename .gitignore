@@ -152,6 +152,8 @@ error_reader.js
 .bailucode.md
 *backup*
 *test*
+tests/
+tests/**
 *temp*
 check_circular_dependencies.js
 generate_import_graph.js
