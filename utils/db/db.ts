@@ -89,7 +89,7 @@ export class PoolClient extends PGClient {
         }
         */
         const command = `SELECT to_regclass('${table_name}') IS NOT NULL AS table_exists`;
-        const result = await _pool.query(command);
+        const result = await this.query(command);
 
         return !!result.rows[0]?.["table_exists"];
     };
@@ -107,7 +107,7 @@ export class PoolClient extends PGClient {
 
         const command = `SELECT ${columns.join(", ")} FROM ${this.table_name}`;
 
-        const result = await _pool.query(command);
+        const result = await this.query(command);
 
         return result.rows;
     };
