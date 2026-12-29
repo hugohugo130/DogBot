@@ -1081,6 +1081,15 @@ class MusicQueue {
 
             if (this.destroying) return;
 
+            // Buffering 階段 player.pause() 不會生效，等到真正進入 Playing 時補上暫停
+            if (
+                newState.status === AudioPlayerStatus.Playing
+                && oldState.status !== AudioPlayerStatus.Playing
+                && this.paused
+            ) {
+                this.player.pause();
+            };
+
             try {
                 if (!getVoiceConnection(this.guildID)) {
                     if (this.voiceChannel) {
@@ -1118,6 +1127,7 @@ class MusicQueue {
                     && newState.status === AudioPlayerStatus.Playing
                 ) {
                     if (!this.currentTrack || (this.lastTrack && this.currentTrack && this.lastTrack.uuid === this.currentTrack.uuid) || this.loopStatus === loopStatus.ALL) return;
+                    if (this.paused) return; // 已在緩衝階段要求暫停
 
                     const emoji_music = await get_emoji("music", client);
 
