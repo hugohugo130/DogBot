@@ -29,20 +29,19 @@ const client_ready = (client = global._client) => client?.isReady?.();
  * @returns {Promise<import("./customs/client.js").DogClient | null>}
  */
 export async function wait_for_client(waitReady = true, timeout = 10000, wait = 500) {
-    const client = global._client;
     const start = Date.now();
 
     while (true) {
-        if (timeout && (start + timeout) <= Date.now()) break;
+        const client = global._client;
 
-        if (waitReady) {
-            if (client_ready(client)) break;
-        } else if (client) break;
+        if (client && (!waitReady || client_ready(client))) return client;
+
+        if (timeout && (start + timeout) <= Date.now()) break;
 
         await asleep(wait);
     };
 
-    return client ?? null;
+    return null;
 };
 
 /**
