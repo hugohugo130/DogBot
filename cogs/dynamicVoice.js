@@ -72,6 +72,7 @@ export async function execute(client, oldState, newState) {
         if (!channelPermission.has(PermissionFlagsBits.MoveMembers)) return;
 
         // 成員加入語音頻道
+        let movedBackToOldChannel = false;
         if (newChannel && newChannel.id === mainchannelID) {
             try {
                 let channel;
@@ -122,6 +123,9 @@ export async function execute(client, oldState, newState) {
 
                 if (channel) await newState.setChannel(channel);
 
+                // 成員被移回原本的臨時頻道時，不要在同一事件中刪除該頻道
+                if (channel && channel.id === oldChannel?.id) movedBackToOldChannel = true;
+
                 if (createChannel && channel) client.dvoice.set(channel.id, {
                     owner: member.id,
                     channel: channel,
@@ -134,7 +138,7 @@ export async function execute(client, oldState, newState) {
         };
 
         // 成員離開語音頻道
-        if (oldChannel && oldChannel.id !== mainchannelID) {
+        if (oldChannel && oldChannel.id !== mainchannelID && !movedBackToOldChannel) {
             // 檢查頻道是否為空
             if (oldChannel.members.size === 0) {
                 const data = client.dvoice.get(oldChannel.id);
