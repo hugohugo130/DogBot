@@ -117,7 +117,12 @@ export const makeSlash = {
                 ? need_item
                 : (() => {
                     const items_of_tag = tags[getTagKey(need_item)];
-                    return items_of_tag.find(item => inventory.get(item)) ?? items_of_tag[0];
+                    const needed = count * amount;
+                    return items_of_tag.find(item => (inventory.get(item) ?? 0) >= needed)
+                        ?? items_of_tag.reduce(
+                            (best, item) => (inventory.get(item) ?? 0) > (inventory.get(best) ?? 0) ? item : best,
+                            items_of_tag[0],
+                        );
                 })();
 
             const current_value = item_need[item_id] ?? 0

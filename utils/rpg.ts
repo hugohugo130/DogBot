@@ -2165,7 +2165,7 @@ export function getTagKey(tag: string | TagKeys): string | TagKey {
 };
 
 export const isTagKey = (tag: string): tag is TagKeys => {
-    return tag in tags;
+    return getTagKey(tag) in tags;
 };
 
 export const isValidGuideCategory = (value: string): value is ValidGuideCategory =>
