@@ -811,7 +811,14 @@ export class RPGPartner {
 
         const pool = getPool();
 
-        // 3. 保存到資料庫
+        // 3. 保存到資料庫（先確保雙方都有 rpg_users 記錄，避免 FK 失敗）
+        await pool.query(`
+            INSERT INTO rpg_users (user_id)
+            VALUES ($1::bigint), ($2::bigint)
+            ON CONFLICT (user_id) DO NOTHING
+        `, [bossId, memberId],
+        );
+
         await pool.query(`
             INSERT INTO ${this.#tableID} (boss_id, member_id)
             VALUES ($1::bigint, $2::bigint)
