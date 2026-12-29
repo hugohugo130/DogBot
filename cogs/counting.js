@@ -104,7 +104,7 @@ export async function execute(client, message) {
         if (now < next_timestamp) return;
 
         emoji = "⚠️";
-        msg = `⚠️ 下一個數字是 **${current_number}**。`;
+        msg = `⚠️ 下一個數字是 **${next_count}**。`;
 
     } else {
         const reason = !different_counter
@@ -114,7 +114,7 @@ export async function execute(client, message) {
         emoji = "❌";
         msg = `<@${user.id}> 在 **${current_number}** 搞砸了！！下一個數字是 **${reset_number}**。**${reason}。**`;
 
-        counting_data.current = reset_number;
+        counting_data.current = reset_number - 1;
     };
 
     counting_data.last_counter = user.id;
