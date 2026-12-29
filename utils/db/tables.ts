@@ -500,13 +500,32 @@ export class RPGData extends UserDataBase {
     };
 
     async add_hunger(amount: number): Promise<void> {
-        const hunger = Math.min(this.hunger + amount, max_hunger);
-        await this.set_hunger(hunger);
+        await this.change_hunger(amount);
     };
 
     async subtract_hunger(amount: number): Promise<void> {
-        const hunger = Math.max(this.hunger - amount, 0);
-        await this.set_hunger(hunger);
+        await this.change_hunger(-amount);
+    };
+
+    private async change_hunger(delta: number): Promise<void> {
+        await this._mutex.runExclusive(async () => {
+            await this.poolWithUserID(async (pool, userID) => {
+                const res = await pool.query<{ hunger: number }>(`
+                    UPDATE rpg_users
+                    SET hunger = LEAST(GREATEST(hunger::integer + $1::integer, 0), $2::integer)::smallint
+                    WHERE user_id = $3::bigint
+                    RETURNING hunger
+                `,
+                    [delta, max_hunger, userID],
+                );
+
+                if (res.rowCount && res.rows[0]) {
+                    this.hunger = res.rows[0].hunger;
+                } else {
+                    this.hunger = Math.min(Math.max(this.hunger + delta, 0), max_hunger);
+                };
+            });
+        });
     };
 
     async set_job(job: JobNames | null) {
