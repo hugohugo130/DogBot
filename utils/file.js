@@ -297,7 +297,7 @@ function find_default_value(filename, default_return = undefined) {
         /** @type {{ [k: string]: Record<string, unknown> | unknown[] }[]} */
         (Object.values(DEFAULT_VALUES))
     ) {
-        if (Object.hasOwn(categoryData, basename)) return categoryData[basename];
+        if (Object.hasOwn(categoryData, basename)) return structuredClone(categoryData[basename]);
     };
 
     return structuredClone(default_return);
