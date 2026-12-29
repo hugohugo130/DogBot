@@ -93,6 +93,7 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
             .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
             .setEmbedFooter(interaction);
 
+        if (mode === 1) return await interaction.editReply({ embeds: [embed] });
         return await interaction.followUp({ embeds: [embed] });
     };
 
@@ -104,7 +105,8 @@ async function smelt_smelt(interaction, item_id, amount, client = global._client
         logger.warn(`找不到物品id ${item_id} 的熔鍊配方`);
         const embeds = await get_loophole_embed(new Error("找不到熔鍊配方"), interaction, client);
 
-        return await interaction.editReply({ embeds });
+        if (mode === 1) return await interaction.editReply({ embeds });
+        return await interaction.followUp({ embeds });
     };
 
     if (allMats) {
@@ -328,7 +330,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 你的煉金爐已經滿了`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     const item_id = interaction.options.getString("recipe", true);
@@ -339,7 +341,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 找不到這個熔煉配方`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [error_embed], flags: MessageFlags.Ephemeral });
                     };
 
                     let items = item_id ? [item_id] : [];
@@ -354,7 +356,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 蛤？ 🤔 你什麼也不選`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (!item_id && amounts[0] && !allAmount && !auto_amount) {
@@ -363,7 +365,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 蛤？ 🤔 你選了數量然後?`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (item_id && auto_amount === "foods") {
@@ -372,7 +374,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 什麼拉🤣 你選了礦物又選了自動選擇礦物 那我要選什麼阿`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (allAmount && auto_amount) {
@@ -381,7 +383,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 什麼拉🤣 你選了全部礦物又選了自動選擇礦物 那我要選什麼阿`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (!item_id && auto_amount === "amount") {
@@ -390,7 +392,7 @@ export const smeltSlash = {
                             .setTitle(`${emoji_cross} | 你選了自動選擇數量但沒選礦物 蛤？`)
                             .setEmbedFooter(interaction);
 
-                        return await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+                        return await interaction.followUp({ embeds: [embed], flags: MessageFlags.Ephemeral });
                     };
 
                     if (allAmount && !auto_amount) {
@@ -420,7 +422,7 @@ export const smeltSlash = {
                     }, 0);
 
                     const not_enough_items = userHaveNotEnoughItems(inventory, "coal", total_need_coal);
-                    if (not_enough_items) return await interaction.reply({ embeds: [await notEnoughItemEmbed(not_enough_items, interaction, client)], flags: MessageFlags.Ephemeral });
+                    if (not_enough_items) return await interaction.followUp({ embeds: [await notEnoughItemEmbed(not_enough_items, interaction, client)], flags: MessageFlags.Ephemeral });
 
                     for (const [index, item] of items.entries()) {
                         const amount = amounts[index];
