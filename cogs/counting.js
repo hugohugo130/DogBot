@@ -93,7 +93,7 @@ export async function execute(client, message) {
 
         counting_data.current = next_count;
 
-        if (current_number > highest_number) {
+        if (next_count > highest_number) {
             emoji = "☑️";
             counting_data.highest = next_count;
         };
