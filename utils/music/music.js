@@ -87,7 +87,8 @@ import {
     asleep,
 } from "../sleep.js";
 import {
-    isSafeURL,
+    createPinnedLookup,
+    resolveSafeURL,
 } from "../ssrf.ts";
 import {
     isOnline,
@@ -541,12 +542,12 @@ class AudioDownloadCache {
      * @returns {Promise<AudioDownloadCacheEntry>}
      */
     async #doDownload(originalUrl) {
-        if (!(await isSafeURL(originalUrl))) throw new AudioDownloadError("Unsafe URL blocked");
         let currentUrl = originalUrl;
         let response = null;
 
         for (let redirectCount = 0; redirectCount <= 5; redirectCount++) {
-            if (!(await isSafeURL(currentUrl))) throw new AudioDownloadError("Unsafe URL blocked");
+            const target = await resolveSafeURL(currentUrl);
+            if (!target) throw new AudioDownloadError("Unsafe URL blocked");
 
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 30_000);
@@ -558,6 +559,7 @@ class AudioDownloadCache {
                     maxRedirects: 0,
                     validateStatus: () => true,
                     signal: controller.signal,
+                    lookup: createPinnedLookup(target),
                 });
             } catch {
                 clearTimeout(timer);
@@ -1730,23 +1732,60 @@ class MusicQueue {
  * @returns {Promise<string>}
  */
 const get_redirected_url = async (original_url) => {
-    if (!(await isSafeURL(original_url))) {
-        throw new Error("Unsafe URL blocked");
+    let currentUrl = original_url;
+
+    for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
+        const target = await resolveSafeURL(currentUrl);
+        if (!target) {
+            throw new Error("Unsafe URL blocked");
+        };
+
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 30_000);
+
+        let response;
+        try {
+            response = await axios.get(currentUrl, {
+                responseType: "stream",
+                maxRedirects: 0,
+                validateStatus: () => true,
+                signal: controller.signal,
+                lookup: createPinnedLookup(target),
+            });
+        } finally {
+            clearTimeout(timer);
+        };
+
+        const status = response.status;
+
+        if ([301, 302, 303, 307, 308].includes(status)) {
+            response.data?.destroy?.();
+
+            const location = response.headers["location"];
+            if (!location) throw new Error("Redirect without location");
+
+            let redirectUrl;
+            try {
+                redirectUrl = new URL(location, currentUrl).href;
+            } catch {
+                throw new Error("Invalid redirect location");
+            };
+
+            if (redirectCount >= MAX_REDIRECTS) throw new Error("Too many redirects");
+            currentUrl = redirectUrl;
+            continue;
+        };
+
+        response.data?.destroy?.();
+
+        if (status < 200 || status >= 300) {
+            throw new Error(`HTTP ${status}`);
+        };
+
+        return currentUrl;
     };
 
-    const response = await axios.get(original_url, {
-        maxRedirects: 0,
-        validateStatus: (status) => status >= 200 && status < 400,
-        // 若允許重定向，需在 beforeRedirect 檢查
-        beforeRedirect: async (options) => {
-            const redirectUrl = options.href;
-            if (!(await isSafeURL(redirectUrl))) {
-                throw new Error("Unsafe redirect blocked");
-            };
-        },
-    });
-
-    return response.request.res.responseUrl || original_url;
+    throw new Error("Too many redirects");
 };
 
 /**
@@ -2070,13 +2109,14 @@ let __streamSeq = 0;
  * @returns {Promise<[Readable, { ext: string | null, mime: string | null }]>}
  */
 async function fetchAudioStream(original_url, _redirectCount = 0) {
-    // 1. 驗證 URL 安全
-    if (!(await isSafeURL(original_url))) {
-        throw new Error("Unsafe URL blocked");
-    };
-
     if (_redirectCount > MAX_REDIRECTS) {
         throw new Error("Too many redirects");
+    };
+
+    // 1. 驗證 URL 安全並固定解析後的 IP
+    const target = await resolveSafeURL(original_url);
+    if (!target) {
+        throw new Error("Unsafe URL blocked");
     };
 
     const controller = new AbortController();
@@ -2094,6 +2134,7 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
             maxRedirects: 0,             // 禁止 axios 自動跟隨重定向
             validateStatus: () => true,  // 不因非 2xx 拋錯，自己處理狀態碼
             signal: controller.signal,
+            lookup: createPinnedLookup(target),
         });
     } catch (err) {
         clearTimeout(headersTimeout);
@@ -2121,10 +2162,6 @@ async function fetchAudioStream(original_url, _redirectCount = 0) {
             redirectUrl = new URL(location, original_url).href;
         } catch {
             throw new Error("Invalid redirect location");
-        };
-
-        if (!(await isSafeURL(redirectUrl))) {
-            throw new Error("Unsafe redirect blocked");
         };
 
         return fetchAudioStream(redirectUrl, _redirectCount + 1);
@@ -2467,16 +2504,55 @@ function GDriveDirectLink(sharingURL) {
  */
 async function URLAvaliable(url, statusCodeMatch = null) {
     try {
-        const response = await fetch(url, { method: "HEAD" });
-        return (
-            response.ok
-            && (
-                (statusCodeMatch === null)
-                || (
-                    statusCodeMatch === response.status
+        let currentUrl = url;
+
+        for (let redirectCount = 0; redirectCount <= MAX_REDIRECTS; redirectCount++) {
+            const target = await resolveSafeURL(currentUrl);
+            if (!target) return false;
+
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10_000);
+
+            let response;
+            try {
+                response = await axios.head(currentUrl, {
+                    maxRedirects: 0,
+                    validateStatus: () => true,
+                    signal: controller.signal,
+                    lookup: createPinnedLookup(target),
+                });
+            } finally {
+                clearTimeout(timer);
+            };
+
+            if ([301, 302, 303, 307, 308].includes(response.status)) {
+                const location = response.headers["location"];
+                if (!location) return false;
+
+                let redirectUrl;
+                try {
+                    redirectUrl = new URL(location, currentUrl).href;
+                } catch {
+                    return false;
+                };
+
+                if (redirectCount >= MAX_REDIRECTS) return false;
+                currentUrl = redirectUrl;
+                continue;
+            };
+
+            return (
+                response.status >= 200 && response.status < 300
+                && (
+                    (statusCodeMatch === null)
+                    || (
+                        statusCodeMatch === response.status
+                    )
                 )
-            )
-        );
+            );
+        };
+
+        return false;
     } catch {
         return false;
     };
@@ -2560,71 +2636,20 @@ async function getAudioDuration(url, timeoutMs = 15000) {
         return 0;
     };
 
-    // 1. 驗證 URL
-    if (!(await isSafeURL(url))) {
-        // throw new Error("Unsafe URL blocked");
+    // 1. 確保 URL 以 http:// 或 https:// 開頭，防止選項注入
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
         return 0;
     };
 
-    // 2. 確保 URL 以 http:// 或 https:// 開頭，防止選項注入
-    if (!/^https?:\/\//i.test(url)) {
-        // throw new Error("Only http/https URLs are allowed");
-        return 0;
+    // 2. 透過安全下載快取取得本地檔案，再由 ffprobe 探測（避免 ffprobe 自行連線繞過 SSRF 檢查）
+    try {
+        const entry = await audioDownloadCache.download(url);
+        const probed = await probeLocalAudioFile(entry.path, timeoutMs);
+        return probed?.durationMs ?? null;
+    } catch (err) {
+        logger.error(`getAudioDuration 失敗: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
     };
-
-    return new Promise((resolve, reject) => {
-        const args = [
-            "-v", "quiet",
-            "-print_format", "json",
-            "-show_entries", "format=duration",
-            "-rw_timeout", "10000000", // 10秒
-            "-user_agent", "Mozilla/5.0 (compatible; Dogbot/2.0)",
-            "-threads", "1",
-            "-protocol_whitelist", "http,https,tcp,tls",
-            url,
-        ];
-
-        const proc = spawn("ffprobe", args);
-        if (DEBUG) logger.debug(`spawned ffprobe process, PID: ${proc.pid}`);
-        let stdout = "";
-        let stderr = "";
-
-        proc.stdout.on("data", (data) => { stdout += data; });
-        proc.stderr.on("data", (data) => { stderr += data; });
-
-        const timer = setTimeout(() => {
-            proc.kill("SIGKILL");
-            reject(new Error(`ffprobe timed out (${timeoutMs}ms)`));
-        }, timeoutMs);
-
-        proc.on("close", (code) => {
-            clearTimeout(timer);
-            if (DEBUG) logger.debug(`Process ended! With exit code ${code}`);
-
-            if (code !== 0) {
-                reject(new Error(`ffprobe exit code ${code}: ${stderr}`));
-                return;
-            };
-
-            try {
-                if (DEBUG) logger.debug(`Parsing JSON...`);
-
-                const { format } = JSON.parse(stdout);
-                const dur = parseFloat(format?.duration);
-
-                if (DEBUG) logger.debug(`Got duration: ${dur ? `${dur}s (${dur * 1000}ms)` : dur}`);
-
-                resolve(Number.isFinite(dur) ? dur * 1000 : null);
-            } catch {
-                reject(new Error("Failed to parse ffprobe JSON"));
-            };
-        });
-
-        proc.on("error", (err) => {
-            clearTimeout(timer);
-            reject(err);
-        });
-    });
 };
 
 /**
@@ -2637,58 +2662,19 @@ export async function getAudioTitle(url, timeoutMs = 15000) {
         return null;
     };
 
-    return new Promise((resolve, reject) => {
-        const args = [
-            "-v", "quiet",
-            "-print_format", "json",
-            "-show_entries", "format_tags=title",
-            "-rw_timeout", (timeoutMs * 1000).toString(), // 單位為微秒
-            "-user_agent", "Mozilla/5.0 (compatible; Dogbot/2.0)",
-            "-threads", "1",
-            "-protocol_whitelist", "http,https,tcp,tls",
-            url,
-        ];
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
+        return null;
+    };
 
-        const proc = spawn("ffprobe", args);
-        let stdout = "";
-        let stderr = "";
-
-        proc.stdout.on("data", (data) => { stdout += data; });
-        proc.stderr.on("data", (data) => { stderr += data; });
-
-        const timer = setTimeout(() => {
-            proc.kill("SIGKILL");
-            reject(new Error(`ffprobe timed out (${timeoutMs}ms)`));
-        }, timeoutMs);
-
-        proc.on("close", (code) => {
-            clearTimeout(timer);
-
-            if (code !== 0) {
-                // reject(new Error(`ffprobe exit code ${code}: ${stderr}`));
-                logger.error(`ffprobe exit code ${code}: ${stderr}`);
-                resolve(null);
-                return;
-            };
-
-            try {
-                const { format } = JSON.parse(stdout);
-                const received_title = format?.tags?.title;
-                const title = typeof received_title === "string"
-                    ? received_title
-                    : null;
-
-                resolve(title);
-            } catch {
-                reject(new Error("Failed to parse ffprobe JSON"));
-            };
-        });
-
-        proc.on("error", (err) => {
-            clearTimeout(timer);
-            reject(err);
-        });
-    });
+    // 透過安全下載快取取得本地檔案，再由 ffprobe 探測（避免 ffprobe 自行連線繞過 SSRF 檢查）
+    try {
+        const entry = await audioDownloadCache.download(url);
+        const probed = await probeLocalAudioFile(entry.path, timeoutMs);
+        return probed?.title ?? null;
+    } catch (err) {
+        logger.error(`getAudioTitle 失敗: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+    };
 };
 
 /**
