@@ -393,11 +393,7 @@ export const infoSlash = {
 
     async execute(interaction, client) {
         const { channel, options } = interaction;
-        if (!channel || (
-            channel instanceof ThreadChannel
-            || channel instanceof NewsChannel
-            || channel instanceof StageChannel
-        )) return;
+        if (!channel) return;
 
         const subcommand = options.getSubcommand();
 
@@ -718,6 +714,15 @@ export const infoSlash = {
                     "channel", false,
                     [ChannelType.GuildText, ChannelType.GuildVoice, ChannelType.DM],
                 ) ?? channel;
+
+                if (
+                    selected_channel instanceof ThreadChannel
+                    || selected_channel instanceof NewsChannel
+                    || selected_channel instanceof StageChannel
+                ) {
+                    await interaction.editReply({ content: "不支援的頻道類型。" });
+                    break;
+                };
 
                 const [embed, row] = await getChannelInfoEmbedRows(selected_channel, locale);
 
