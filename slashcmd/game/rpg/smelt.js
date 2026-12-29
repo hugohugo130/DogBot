@@ -409,7 +409,15 @@ export const smeltSlash = {
                         };
                     };
 
-                    const total_need_coal = Math.ceil(amounts.reduce((sum, amount) => sum + amount, 0) / 2);
+                    const total_need_coal = amounts.reduce((sum, amount, index) => {
+                        const item = items[index];
+                        const recipe = smeltable_recipe.find(e => e.input.item === item);
+                        const batches = allAmount && recipe
+                            ? Math.floor(amount / recipe.input.amount)
+                            : amount;
+
+                        return sum + Math.ceil(batches / 2);
+                    }, 0);
 
                     const not_enough_items = userHaveNotEnoughItems(inventory, "coal", total_need_coal);
                     if (not_enough_items) return await interaction.reply({ embeds: [await notEnoughItemEmbed(not_enough_items, interaction, client)], flags: MessageFlags.Ephemeral });

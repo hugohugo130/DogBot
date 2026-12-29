@@ -720,9 +720,9 @@ const rpg_commands = {
                         load_inventory(userid),
                         load_shop_data(userid),
                     ]);
-                    const item_id = args[1];
+                    const raw_item = args[1];
 
-                    if (!item_id) {
+                    if (!raw_item) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 請輸入要下架的物品`)
@@ -732,7 +732,7 @@ const rpg_commands = {
                         return await message.reply({ embeds: [embed] });
                     };
 
-                    if (!item_exists(item_id)) {
+                    if (!item_exists(raw_item)) {
                         const emoji_cross = await get_emoji("crosS", client);
 
                         const embed = new EmbedBuilder()
@@ -744,6 +744,7 @@ const rpg_commands = {
                         return await message.reply({ embeds: [embed] });
                     };
 
+                    const item_id = get_id_of_name(raw_item);
                     const item_name = get_name_of_id(item_id);
 
                     const item_exist = shop_data.items[item_id];
@@ -758,9 +759,11 @@ const rpg_commands = {
                     };
 
                     const remove_amount = args[2];
-                    const amount = parseInt(remove_amount) || item_exist.amount;
+                    const amount = remove_amount === undefined
+                        ? item_exist.amount
+                        : parseInt(remove_amount);
 
-                    if (amount < 1) {
+                    if (!Number.isInteger(amount) || amount < 1) {
                         const embed = new EmbedBuilder()
                             .setColor(embed_error_color)
                             .setTitle(`${emoji_cross} | 錯誤的數量`)

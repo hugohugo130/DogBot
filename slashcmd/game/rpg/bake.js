@@ -595,45 +595,50 @@ export const bakeSlash = {
                         return await interaction.editReply({ embeds: [embed] });
                     };
 
-                    const loop_times = interaction.options.getBoolean("all") ? bake_data.length : 1;
                     const embeds = [];
+                    const current_time = Math.floor(Date.now() / 1000);
 
-                    for (let i = 0; i < loop_times; i++) {
-                        const index = (interaction.options.getInteger("id") ?? 1) - 1;
-
-                        if (index < 0 || index >= bake_data.length) {
-                            const embed = new EmbedBuilder()
-                                .setColor(embed_error_color)
-                                .setTitle(`${emoji_cross} | 錯誤的物品編號`)
-                                .setEmbedFooter(interaction);
-
-                            embeds.push(embed);
-                        };
-
+                    /** @param {number} index */
+                    const getBakeItemEmbed = async (index) => {
                         const item = bake_data[index];
-                        const current_time = Math.floor(Date.now() / 1000);
                         if (current_time < item.end_time) {
-                            const embed = new EmbedBuilder()
+                            return new EmbedBuilder()
                                 .setColor(embed_error_color)
                                 .setTitle(`${emoji_cross} | 烘烤還沒完成`)
                                 .setEmbedFooter(interaction);
+                        };
 
-                            embeds.push(embed);
+                        // 從烤箱移除該物品
+                        bake_data.splice(index, 1);
+
+                        await Promise.all([
+                            inventory.add_item(item.output_item_id, item.amount),
+                            save_bake_data(userId, bake_data),
+                        ]);
+
+                        return new EmbedBuilder()
+                            .setColor(embed_default_color)
+                            .setTitle(`${emoji_drumstick} | 成功從烤箱取出了 ${get_name_of_id(item.output_item_id)}x${item.amount}`)
+                            .setEmbedFooter(interaction);
+                    };
+
+                    if (interaction.options.getBoolean("all")) {
+                        // 由後往前處理，避免 splice 後索引位移
+                        for (let index = bake_data.length - 1; index >= 0; index--) {
+                            embeds.unshift(await getBakeItemEmbed(index));
+                        };
+                    } else {
+                        const index = (interaction.options.getInteger("id") ?? 1) - 1;
+
+                        if (index < 0 || index >= bake_data.length) {
+                            embeds.push(
+                                new EmbedBuilder()
+                                    .setColor(embed_error_color)
+                                    .setTitle(`${emoji_cross} | 錯誤的物品編號`)
+                                    .setEmbedFooter(interaction),
+                            );
                         } else {
-                            // 從烤箱移除該物品
-                            bake_data.splice(index, 1);
-
-                            await Promise.all([
-                                inventory.add_item(item.output_item_id, item.amount),
-                                save_bake_data(userId, bake_data),
-                            ]);
-
-                            const embed = new EmbedBuilder()
-                                .setColor(embed_default_color)
-                                .setTitle(`${emoji_drumstick} | 成功從烤箱取出了 ${get_name_of_id(item.output_item_id)}x${item.amount}`)
-                                .setEmbedFooter(interaction);
-
-                            embeds.push(embed);
+                            embeds.push(await getBakeItemEmbed(index));
                         };
                     };
 
