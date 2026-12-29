@@ -76,7 +76,7 @@ async function checkDBFilesCorrupted() {
             await readJson(filepath);
         } catch (err) {
             // 如果含有 "SyntaxError: Expected property name"，則警告並且退出程式
-            if (err instanceof Error && err.message.includes("SyntaxError: Expected property name")) {
+            if (err instanceof SyntaxError) {
                 logger_nodc.error(`資料庫檔案 ${file} 已損毀，請檢查檔案內容！`);
                 errored = true;
             } else throw err;
