@@ -84,10 +84,12 @@ export const joinSlash = {
         };
 
         queue.setConnection(connection);
+        queue.subscribe();
         const validConnection = await queue.isConnectionValid();
 
         if (!validConnection) {
             queue.connection?.rejoin(VCJoinConfig(voiceChannel, guild));
+            queue.subscribe();
 
             const validNow = await queue.isConnectionValid();
             if (!validNow) {
@@ -99,6 +101,7 @@ export const joinSlash = {
                 };
 
                 queue.setConnection(joinVoiceChannel(VCJoinConfig(voiceChannel, guild)));
+                queue.subscribe();
             };
         };
 
