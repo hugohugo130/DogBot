@@ -390,7 +390,16 @@ export const playSlash = {
 
             const [embed, rows] = await getNowPlayingEmbed(queue, track, interaction, client, true);
 
-            await queue.addOrPlay(track, next ? 0 : null);
+            const accepted = await queue.addOrPlay(track, next ? 0 : null);
+            if (!accepted) {
+                const emoji_cross = await get_emoji("crosS", client);
+                const errorEmbed = new EmbedBuilder()
+                    .setColor(embed_error_color)
+                    .setTitle(`${emoji_cross} | 無法新增曲目`)
+                    .setDescription("無法播放或加入佇列，請稍後再試")
+                    .setEmbedFooter(interaction);
+                return await interaction.editReply({ content: "", embeds: [errorEmbed], components: [] });
+            }
 
             return await interaction.editReply({ content: "", embeds: [embed], components: rows });
         };

@@ -87,6 +87,9 @@ import {
     asleep,
 } from "../sleep.js";
 import {
+    isMusicQueueFull,
+} from "./queue_cap.ts";
+import {
     createPinnedLookup,
     resolveSafeURL,
 } from "../ssrf.ts";
@@ -1288,8 +1291,10 @@ class MusicQueue {
      * 將音樂加入佇列
      * @param {MusicTrack} track
      * @param {number | null} [insert_at] - 要插入的位置(索引)，預設在結尾
+     * @returns {boolean} 是否成功加入佇列（佇列已達上限時為 false）
      */
     addTrack(track, insert_at = null) {
+        if (isMusicQueueFull(this.tracks.length)) return false;
         if (insert_at !== null && insert_at !== undefined) {
             this.tracks.splice(Math.max(0, insert_at), 0, track);
 
@@ -1299,19 +1304,21 @@ class MusicQueue {
         } else {
             this.tracks.push(track);
         };
+        return true;
     };
 
     /**
      * 如果正在播放音樂，將音樂加入佇列 否則播放音樂
      * @param {MusicTrack} track
      * @param {number | null} [insert_at] - [如果正在播放音樂] 要插入的位置，預設在結尾
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} 是否成功播放或加入佇列
      */
     async addOrPlay(track, insert_at = null) {
         if (!this.playing && !this.play_lock) {
-            await this.play(track);
+            const played = await this.play(track);
+            return !!played;
         } else {
-            this.addTrack(track, insert_at);
+            return this.addTrack(track, insert_at);
         };
     };
 
@@ -1364,10 +1371,8 @@ class MusicQueue {
                     continue;
                 };
 
-                this.addTrack(track);
-                added++;
-            } else {
-                this.addTrack(track);
+                if (this.addTrack(track)) added++;
+            } else if (this.addTrack(track)) {
                 added++;
             };
         };

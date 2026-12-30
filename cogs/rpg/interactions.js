@@ -2583,12 +2583,19 @@ export async function execute(client, int) {
 
                 if (custom_track_name) track.title = custom_track_name;
 
-                const [embed, rows] = await getNowPlayingEmbed(queue, track, interaction, client, true);
+                const accepted = await queue.addOrPlay(track, next ? 0 : null);
+                if (!accepted) {
+                    const emoji_cross = await get_emoji("crosS", client);
+                    const errorEmbed = new EmbedBuilder()
+                        .setColor(embed_error_color)
+                        .setTitle(`${emoji_cross} | 無法新增曲目`)
+                        .setDescription("無法播放或加入佇列，請稍後再試")
+                        .setEmbedFooter(interaction);
+                    return await interaction.editReply({ content: "", embeds: [errorEmbed], components: [] });
+                }
 
-                await Promise.all([
-                    queue.addOrPlay(track, next ? 0 : null),
-                    interaction.editReply({ content: "", embeds: [embed], components: rows }),
-                ]);
+                const [embed, rows] = await getNowPlayingEmbed(queue, track, interaction, client, true);
+                await interaction.editReply({ content: "", embeds: [embed], components: rows });
 
                 break;
             }
