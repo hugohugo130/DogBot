@@ -11,6 +11,7 @@
         "strictFunctionTypes": true,
         "skipLibCheck": true,
         "noEmit": true,
+        "incremental": true,
     },
     "include": [
         "**/*.js",

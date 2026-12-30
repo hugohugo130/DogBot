@@ -15,7 +15,7 @@ import {
 import {
     get_member,
 } from "../utils/discord.ts";
-import DogClient from "../utils/customs/client.js";
+import type DogClient from "../utils/customs/client.js";
 
 export const name = Events.GuildCreate;
 export const once = false;

@@ -24,7 +24,7 @@ import {
 import {
     restoreAllSessions,
 } from "../utils/session_persistence.ts";
-import DogClient from "../utils/customs/client.js";
+import type DogClient from "../utils/customs/client.js";
 
 const logger = get_logger();
 

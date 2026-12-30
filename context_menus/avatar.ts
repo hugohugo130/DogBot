@@ -6,7 +6,9 @@ import {
     MessageFlags,
 } from "discord.js";
 
-import type { ContextMenu } from "../utils/types";
+import type {
+    ContextMenu,
+} from "../utils/types.d.ts";
 import {
     getAvatarGallery,
 } from "../slashcmd/avatar.js";

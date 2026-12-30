@@ -9,7 +9,7 @@ import {
 import {
     ScheduleRunner,
 } from "./utils/run_schedule.js";
-import DogClient from "./utils/customs/client.js";
+import type DogClient from "./utils/customs/client.js";
 
 declare global {
     var _cacheManager: CacheManager | null;

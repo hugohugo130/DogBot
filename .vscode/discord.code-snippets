@@ -1,0 +1,61 @@
+{
+    "Discord Slash Command (TS)": {
+        "scope": "typescript",
+        "prefix": "djs-slash-ts",
+        "body": [
+            "import {",
+            "    SlashCommandBuilder,",
+            "} from \"discord.js\";",
+            "",
+            "export const ${1:SlashName}: Slash = {",
+            "    builder: new SlashCommandBuilder()",
+            "        .setName(\"${2:commandname}\")",
+            "        .setNameLocalizations({",
+            "            \"zh-CN\": \"${3:指令名}\",",
+            "            \"zh-TW\": \"${4:指令名}\"",
+            "        })",
+            "        .setDescription(\"${5:指令描述}\")",
+            "        .setDescriptionLocalizations({",
+            "            \"zh-CN\": \"${6:指令描述}\",",
+            "            \"zh-TW\": \"${7:指令描述}\"",
+            "        }),",
+            "    allowedContext: [${8:\"guild\"}, ${9:\"dm\"}],",
+            "    stage: \"${10:beta}\",",
+            "",
+            "    async execute(interaction, client) {",
+            "        $0",
+            "    },",
+            "};"
+        ],
+        "description": "Discord.js v14 Slash Command (TypeScript) 模板"
+    },
+    "Discord Context Menu (TS)": {
+        "scope": "typescript",
+        "prefix": "djs-context-ts",
+        "body": [
+            "import {",
+            "    ApplicationCommandType,",
+            "    ApplicationIntegrationType,",
+            "    ContextMenuCommandBuilder,",
+            "    InteractionContextType,",
+            "} from \"discord.js\";",
+            "",
+            "export const ${1:MenuName}: ContextMenu = {",
+            "    builder: new ContextMenuCommandBuilder()",
+            "        .setName(\"${2:MenuName}\")",
+            "        .setNameLocalizations({",
+            "            \"zh-CN\": \"${3:選單名稱}\",",
+            "            \"zh-TW\": \"${4:選單名稱}\",",
+            "        })",
+            "        .setType(ApplicationCommandType.${5|User,Message|})",
+            "        .setContexts(${6:InteractionContextType.Guild}, ${7:InteractionContextType.BotDM}, ${8:InteractionContextType.PrivateChannel})",
+            "        .setIntegrationTypes(${9:ApplicationIntegrationType.UserInstall}),",
+            "",
+            "    async execute(interaction) {",
+            "        $0",
+            "    },",
+            "};"
+        ],
+        "description": "Discord.js v14 context menu (TypeScript) 模板"
+    }
+}

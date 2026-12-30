@@ -354,9 +354,9 @@ export type ProbKey =
 
 /**
  * the first number is weight
-
+ *
  * the second number is minimum gain amount
-
+ *
  * the third number is maximum gain amount
  */
 const probabilities: {

@@ -37,7 +37,7 @@ import {
     wait_for_client,
 } from "../../../utils/wait_for_client.js";
 import EmbedBuilder from "../../../utils/customs/embedBuilder.js";
-import DogClient from "../../../utils/customs/client.js";
+import type DogClient from "../../../utils/customs/client.js";
 
 const partnerListAmountPerPage = 5;
 const emoji_dog = "🐶";

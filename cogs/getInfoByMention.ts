@@ -50,6 +50,7 @@ export const execute = async function (
 作者: happyhugoe
 我又在 <t:${Math.floor((client.readyTimestamp || 0) / 1000)}:R> 的時候復活了！
 哈狗使用discord.js做出這個機器人，但如果變熱門的話記憶體應該會炸掉吧
+-# ~~別想了不會變熱門~~
 `)
             .setFooter({ text: `在 ${(await client.getAllGuilds()).length} 個伺服器裡為大家服務 :D` })
             .setEmbedAuthor(client);

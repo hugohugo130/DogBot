@@ -155,7 +155,8 @@ error_reader.js
 tests/
 tests/**
 *temp*
-check_circular_dependencies.js
+*git-ign*
+*​*
 generate_import_graph.js
 import_graph.json
 analyze_circular.js

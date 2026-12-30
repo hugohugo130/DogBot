@@ -15,7 +15,7 @@ import {
 import {
     asyncFilter,
 } from "../utils/load_cogs.ts";
-import DogClient from "../utils/customs/client.js";
+import type DogClient from "../utils/customs/client.js";
 
 export const name = Events.MessageCreate
 export async function execute(client: DogClient, message: Message) {

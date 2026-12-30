@@ -15,7 +15,7 @@ import {
 import {
     get_logger,
 } from "../utils/logger.js";
-import DogClient from "../utils/customs/client.js";
+import type DogClient from "../utils/customs/client.js";
 
 const DEBUG = false;
 

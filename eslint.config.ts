@@ -75,12 +75,12 @@ export default defineConfig([
         rules: {
             "jsdoc/require-jsdoc": "off",
             "jsdoc/require-param": "off",
-            "jsdoc/require-returns": "off",
-            "jsdoc/check-param-names": "off",
             "jsdoc/require-param-type": "off",
+            "jsdoc/require-returns": "off",
+            "jsdoc/require-returns-type": "off",
+            "jsdoc/check-param-names": "off",
             "jsdoc/require-param-description": "off",
             "jsdoc/require-returns-description": "off",
-            "jsdoc/require-returns-type": "off",
             "jsdoc/require-property-description": "off",
         }
     },

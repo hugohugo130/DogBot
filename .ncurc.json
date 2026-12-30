@@ -1,0 +1,8 @@
+{
+  "reject": [
+    "@typescript-eslint/eslint-plugin",
+    "typescript",
+    "opusscript"
+  ],
+  "install": "always"
+}
