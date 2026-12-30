@@ -1756,6 +1756,8 @@ class MusicQueue {
                 this.debug("網絡連線已恢復，重新連線");
                 // 重新創建一個新的Connection
                 this.setConnection(joinVoiceChannel(VCJoinConfig(this.voiceChannel, guild)));
+                // 新連線不會自動訂閱 player，須主動重新訂閱，否則當前歌曲將靜默
+                this.subscribe();
                 this.debug("重新連線成功");
             };
         });
