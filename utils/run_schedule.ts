@@ -183,6 +183,7 @@ export class ScheduleRunner {
         meta.runCount++;
 
         let timeoutHandle: NodeJS.Timeout | undefined;
+        let timedOut = false;
         const run = Promise.resolve().then(() => meta.execute(this.client));
         this.activeRuns.add(run);
         try {
@@ -198,8 +199,9 @@ export class ScheduleRunner {
                         }),
                     ]);
                 } catch (err) {
-                    // 逾時無法取消底層任務：等其實際結束再清理 / 排下次，避免重疊執行。
-                    await run.catch(() => { });
+                    // 逾時：不等待底層任務結束（無法取消），改為在 finally 保留
+                    // running / activeRuns 直到其實際結束後才解除並排下次
+                    timedOut = true;
                     throw err;
                 };
             } else {
@@ -213,13 +215,26 @@ export class ScheduleRunner {
             logger.error(`[${meta.name}] 執行錯誤: ${util.inspect(err, { depth: null })}`);
         } finally {
             if (timeoutHandle) clearTimeout(timeoutHandle);
-            meta.lastRunAt = Date.now();
-            meta.lastDurationMs = Date.now() - runStart;
-            this.activeRuns.delete(run);
-            this.running.delete(meta.name);
+            if (timedOut) {
+                // 逾時任務仍在執行：不解除 running / activeRuns，也不排下一次
+                // 等其實際結束後才解除並排下次，避免重疊執行
+                const cleanup = () => {
+                    meta.lastRunAt = Date.now();
+                    meta.lastDurationMs = Date.now() - runStart;
+                    this.activeRuns.delete(run);
+                    this.running.delete(meta.name);
+                    if (!this.stopped) this.#scheduleNext(meta);
+                };
+                run.then(cleanup, cleanup);
+            } else {
+                meta.lastRunAt = Date.now();
+                meta.lastDurationMs = Date.now() - runStart;
+                this.activeRuns.delete(run);
+                this.running.delete(meta.name);
+            };
         };
 
-        if (this.stopped) return;
+        if (this.stopped || timedOut) return;
         this.#scheduleNext(meta);
     };
 };
@@ -233,8 +248,9 @@ export async function run_schedule(
     const dir = options.dir ?? scheduleFolder;
 
     if (global.scheduleRunner) {
-        // 換 runner 前必須等舊任務實際結束，否則新舊排程會重疊執行。
-        await global.scheduleRunner.stopAndWait(Infinity);
+        // 換 runner 前等待舊任務結束，但以有限寬限上限（預設 5 秒）避免永久卡死
+        // 仍在執行的舊任務會被其 running / activeRuns 守衛阻擋重入
+        await global.scheduleRunner.stopAndWait();
     };
 
     const files = await discoverScheduleFiles(dir);
