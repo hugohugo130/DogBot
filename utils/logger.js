@@ -24,6 +24,9 @@ import {
 import {
     get_channel,
 } from "./discord.ts";
+import {
+    enqueueSendQueue,
+} from "./send_queue.ts";
 
 /** @import { loggerManagerId } from "./types" */
 
@@ -138,7 +141,7 @@ class DiscordTransport extends Transport {
             || (typeof stack === "string" && any(dc_send_ignore_keywords.map(keyword => stack.includes(keyword))))
         ) return callback?.();
 
-        if (global.sendQueue) global.sendQueue.push(info);
+        if (Array.isArray(global.sendQueue)) enqueueSendQueue(global.sendQueue, info);
         callback?.();
 
         return true;
@@ -172,7 +175,7 @@ class BackendTransport extends Transport {
         info.channel_id = this.channel_id;
 
         if (DEBUG) console.debug(`[DEBUG] [BackendTransport] pushed info to sendQueue: ${JSON.stringify(info, null, 4)}`);
-        if (global.sendQueue) global.sendQueue.push(info);
+        if (Array.isArray(global.sendQueue)) enqueueSendQueue(global.sendQueue, info);
 
         callback?.();
 
