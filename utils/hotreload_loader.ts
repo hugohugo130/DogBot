@@ -2,19 +2,13 @@ import fs from "node:fs";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import type { ResolveHookSync } from "node:module";
+import { HotreloadHashCache } from "./hotreload_hash_cache.ts";
 
 const BLOCKED_EXTENSIONS: readonly string[] = [".cjs", ".d.ts"];
 const ALLOWED_EXTENSIONS: readonly string[] = [".js", ".ts", ".mjs"];
 const SELF_NAMES: Set<string> = new Set(["hotreload_loader.ts", "hotreload_loader.js", "index.js"]);
 
-type Cache = {
-    mtimeMs: number;
-    size: number;
-    hash: string;
-};
-
-// path -> { mtimeMs, size, hash }
-const hashCache: Map<string, Cache> = new Map();
+const hashCache = new HotreloadHashCache();
 
 function isProjectSourceFile(filePath: string): boolean {
     const normalized = filePath.replace(/\\/g, "/");
@@ -35,15 +29,13 @@ function isProjectSourceFile(filePath: string): boolean {
 
 function computeHash(filePath: string): string {
     const stat = fs.statSync(filePath);
-    const cached = hashCache.get(filePath);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-        return cached.hash;
-    };
+    const cached = hashCache.get(filePath, stat.mtimeMs, stat.size);
+    if (cached) return cached;
 
     const hash = crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex").slice(0, 16);
-    hashCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, hash });
+    hashCache.set(filePath, stat.mtimeMs, stat.size, hash);
     return hash;
-};
+}
 
 export const resolveHook: ResolveHookSync = (specifier, context, nextResolve) => {
     const result = nextResolve(specifier, context);

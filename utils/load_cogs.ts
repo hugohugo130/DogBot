@@ -96,25 +96,55 @@ async function load_cog(
     return 1;
 };
 
-export async function load_cogs(client: DogClient, quiet: boolean = false): Promise<number> {
-    try {
-        const items = await readdir(cogsFolder, {
-            recursive: true,
-            encoding: "utf-8",
-        });
+async function collect_cog_candidates(): Promise<{ relativePath: string, itemPath: string }[]> {
+    const items = await readdir(cogsFolder, {
+        recursive: true,
+        encoding: "utf-8",
+    });
 
-        const candidates: { relativePath: string, itemPath: string }[] = [];
-        for (const relativePath of items) {
-            const parts = relativePath.split(path.sep);
-            if (parts.some((p) => load_skiplist.includes(p))) continue;
-            if (!extensions.some((ext) => relativePath.endsWith(ext))) continue;
+    const candidates: { relativePath: string, itemPath: string }[] = [];
+    for (const relativePath of items) {
+        const parts = relativePath.split(path.sep);
+        if (parts.some((p) => load_skiplist.includes(p))) continue;
+        if (!extensions.some((ext) => relativePath.endsWith(ext))) continue;
 
-            const itemPath = path.join(cogsFolder, relativePath);
-            const stat = await fsp.stat(itemPath);
-            if (!stat.isFile()) continue;
+        const itemPath = path.join(cogsFolder, relativePath);
+        const stat = await fsp.stat(itemPath);
+        if (!stat.isFile()) continue;
 
-            candidates.push({ relativePath, itemPath });
+        candidates.push({ relativePath, itemPath });
+    };
+
+    return candidates;
+}
+
+/**
+ * 預先匯入所有 cog 模組，不註冊任何 handler。
+ * 任一匯入失敗即回報失敗，呼叫端應保留既有 handler 不拆。
+ */
+export async function preflight_cogs(): Promise<{ ok: boolean, modules: Map<string, unknown>, errors: string[] }> {
+    const candidates = await collect_cog_candidates();
+    const modules = new Map<string, unknown>();
+    const errors: string[] = [];
+
+    for (const { itemPath } of candidates) {
+        try {
+            const cogUrl = pathToFileURL(itemPath).href;
+            modules.set(itemPath, await import(cogUrl));
+        } catch (err) {
+            errors.push(itemPath);
+            logger.error(`預檢加載 ${itemPath} 時發生錯誤: ${util.inspect(err, { depth: null })}`);
         };
+    };
+
+    return { ok: errors.length === 0, modules, errors };
+}
+
+export async function load_cogs(client: DogClient, quiet: boolean = false, options: { preimported?: Map<string, unknown> } = {}): Promise<number> {
+    try {
+        const candidates = options.preimported
+            ? [...options.preimported.keys()].map((itemPath) => ({ relativePath: itemPath.replace(cogsFolder, "").replace(/^[/\\]/, ""), itemPath }))
+            : await collect_cog_candidates();
 
         if (!quiet && !isLoggerDebug()) startProgress("cogs");
 
@@ -122,10 +152,25 @@ export async function load_cogs(client: DogClient, quiet: boolean = false): Prom
 
         for (const { relativePath, itemPath } of candidates) {
             try {
+                const cog = options.preimported?.get(itemPath);
+                if (cog !== undefined) {
+                    const success = await load_cog(client, cog as Parameters<typeof load_cog>[1], itemPath);
+                    if (!success) continue;
+                    loaded++;
+                    if (!quiet) {
+                        if (isLoggerDebug()) {
+                            logger.info(`✅ Loaded ${relativePath}`);
+                        } else {
+                            updateProgress(`Loaded ${loaded}/${candidates.length}: ${relativePath}`);
+                        };
+                    };
+                    continue;
+                };
+
                 const cogUrl = pathToFileURL(itemPath).href;
                 // 因為有 hotreload_loader，所以import不需要加 update?= 來停用緩存
-                const cog = await import(cogUrl);
-                const success = await load_cog(client, cog, itemPath);
+                const imported = await import(cogUrl);
+                const success = await load_cog(client, imported as Parameters<typeof load_cog>[1], itemPath);
                 if (!success) continue;
 
                 loaded++;
