@@ -39,6 +39,11 @@ import type {
     OvenBakeSession,
     SmelterSession,
 } from "./customs/client.js";
+import {
+    SessionWriteTracker,
+} from "./session_write_tracker.ts";
+
+const sessionWriteTracker = new SessionWriteTracker();
 
 const logger = get_logger();
 
@@ -157,16 +162,21 @@ function isValidItemNeed(value?: {
 // ===================== 保存 =====================
 
 async function writeSessionFile(kind: SessionKind, sessions: Record<string, unknown>): Promise<void> {
-    const path = await sessionFilePath(kind);
     if (Object.keys(sessions).length === 0) {
-        await destroyFile(path);
+        if (sessionWriteTracker.shouldSkip(kind, null)) return;
+        await destroyFile(await sessionFilePath(kind));
+        sessionWriteTracker.record(kind, null);
         return;
     };
 
-    await atomicWriteJson(path, {
+    const serialized = JSON.stringify(sessions);
+    if (sessionWriteTracker.shouldSkip(kind, serialized)) return;
+
+    await atomicWriteJson(await sessionFilePath(kind), {
         snapshotAt: Date.now(),
         sessions,
     });
+    sessionWriteTracker.record(kind, serialized);
 };
 
 function filterCookSessions(collection: Map<string, CookSession>): Record<string, CookSession> {
@@ -294,8 +304,10 @@ async function forgetSession(kind: SessionKind, sessionId: string): Promise<void
 
             if (Object.keys(data.sessions).length) {
                 await atomicWriteJson(path, data);
+                sessionWriteTracker.record(kind, JSON.stringify(data.sessions));
             } else {
                 await destroyFile(path);
+                sessionWriteTracker.record(kind, null);
             };
         });
     } catch (err) {
@@ -343,6 +355,7 @@ async function restoreCookSessions(client: DogClient): Promise<void> {
     if (typeof snapshotAt !== "number" || !Number.isFinite(snapshotAt)) {
         await enqueueWrite(async () => {
             await destroyFile(await sessionFilePath("cook"));
+            sessionWriteTracker.record("cook", null);
         });
 
         logger.warn("cook 快照缺少有效 snapshotAt，已清除");
@@ -373,8 +386,10 @@ async function restoreCookSessions(client: DogClient): Promise<void> {
                     snapshotAt,
                     sessions: Object.fromEntries(client.cook_sessions.entries()),
                 });
+                sessionWriteTracker.record("cook", JSON.stringify(Object.fromEntries(client.cook_sessions.entries())));
             } else {
                 await destroyFile(await sessionFilePath("cook"));
+                sessionWriteTracker.record("cook", null);
             };
         });
     };
@@ -414,8 +429,10 @@ async function restoreOvenSessions(client: DogClient): Promise<void> {
                     snapshotAt: data.snapshotAt,
                     sessions: Object.fromEntries(client.oven_sessions.entries()),
                 });
+                sessionWriteTracker.record("oven", JSON.stringify(Object.fromEntries(client.oven_sessions.entries())));
             } else {
                 await destroyFile(await sessionFilePath("oven"));
+                sessionWriteTracker.record("oven", null);
             };
         });
     };
@@ -471,8 +488,10 @@ async function restoreSmelterSessions(client: DogClient): Promise<void> {
                     snapshotAt: data.snapshotAt,
                     sessions: Object.fromEntries(client.smelter_sessions.entries()),
                 });
+                sessionWriteTracker.record("smelter", JSON.stringify(Object.fromEntries(client.smelter_sessions.entries())));
             } else {
                 await destroyFile(await sessionFilePath("smelter"));
+                sessionWriteTracker.record("smelter", null);
             };
         });
     };
@@ -538,8 +557,14 @@ async function restorePlayBatchSessions(client: DogClient, kind: PlayBatchKind):
                         updatedAt: entry.updatedAt,
                     }])),
                 });
+                sessionWriteTracker.record(kind, JSON.stringify(Object.fromEntries([...collection.entries()].map(([entryId, entry]) => [entryId, {
+                    owner: entry.owner,
+                    tracks: entry.tracks.map((track) => track.toJSON()),
+                    updatedAt: entry.updatedAt,
+                }]))));
             } else {
                 await destroyFile(await sessionFilePath(kind));
+                sessionWriteTracker.record(kind, null);
             };
         });
     };
