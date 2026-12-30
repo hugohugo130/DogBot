@@ -250,6 +250,11 @@ async function checkDBFilesDefault(client = global._client) {
     const user_files = DEFAULT_VALUES.user;
     const guild_files = DEFAULT_VALUES.guild;
 
+    const targetFiles = [...Object.keys(user_files), ...Object.keys(guild_files)];
+    if (targetFiles.length && (await Promise.all(targetFiles.map(async (file) => !(await exists(join_db_folder(file)))))).every(Boolean)) {
+        return;
+    };
+
     const guilds = (await client.getAllGuilds())
         .sort((a, b) => {
             if (priorityGuildIDs.filter(e => a.id.includes(e)).length) return -1;
@@ -310,8 +315,6 @@ async function checkDBFilesDefault(client = global._client) {
 
         if (modified) await writeJson(filePath, data);
     };
-
-    await make_db_compatible(users, guilds);
 
     logger.info(`資料庫檔案檢查完成, 耗時 ${Date.now() - start_time}ms`);
 };
