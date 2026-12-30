@@ -17,7 +17,6 @@ import {
 import {
     load_inventory,
     load_rpg_data,
-    save_rpg_data,
     set_cooldown,
 } from "../utils/db/rpg.ts";
 import {
@@ -43,12 +42,20 @@ async function handleMoneyCommand(message, args) {
     const amount = parseInt(args[1]);
 
     if (!user) return await message.reply("請標記一個用戶！");
-    if (!amount) return await message.reply("amount must be a number");
+    if (!amount || !Number.isSafeInteger(amount)) return await message.reply("amount must be a number");
 
     const rpg_data = await load_rpg_data(user.id);
 
-    rpg_data.money += amount;
-    await save_rpg_data(user.id, rpg_data);
+    try {
+        if (amount > 0) {
+            await rpg_data.add_money({ amount, original_user: message.author.id, target_user: user.id, type: "管理員調整", record_transaction: false });
+        } else {
+            await rpg_data.remove_money({ amount: -amount, original_user: message.author.id, target_user: user.id, type: "管理員調整", record_transaction: false });
+        };
+    } catch (err) {
+        logger.error(`管理員調整 ${user.id} 金錢失敗: ${err instanceof Error ? err.stack || err.message : String(err)}`);
+        return await message.reply("調整金錢失敗，請稍後再試");
+    };
 
     return await message.reply(`done adding ${user.toString()}'s money. +${amount}`);
 };

@@ -61,10 +61,12 @@ export async function load_rpg_data(userid: string): Promise<RPGData> {
 
     if (!rows.length) {
         const rpg_data = new RPGData(null, userid);
-        save_rpg_data(userid, rpg_data).catch((reason) => {
+        try {
+            await save_rpg_data(userid, rpg_data);
+        } catch (reason) {
             const logger = get_logger();
             logger.error(`新建 ${userid} 的 RPG Data 時出現錯誤：\n${reason}`);
-        });
+        };
         return rpg_data;
     };
 
@@ -76,6 +78,10 @@ export async function load_rpg_data(userid: string): Promise<RPGData> {
     }, userid);
 };
 
+/**
+ * 僅建立新使用者的 RPG 帳戶（預設值）；既有帳戶不覆寫。
+ * 既有帳戶的欄位變更請走 RPGData 的原子方法（add_money、set_hunger 等），不可用此函式整包覆寫。
+ */
 export async function save_rpg_data(userid: string, rpg_data: RPGData): Promise<void> {
     const table_name = "rpg_users" as const satisfies SQLTable;
 
@@ -116,23 +122,7 @@ export async function save_rpg_data(userid: string, rpg_data: RPGData): Promise<
             $15::timestamptz,
             $16::boolean
         )
-        ON CONFLICT (user_id)
-        DO UPDATE SET
-            money = EXCLUDED.money,
-            hunger = EXCLUDED.hunger,
-            daily = EXCLUDED.daily,
-            daily_times = EXCLUDED.daily_times,
-            daily_msg = EXCLUDED.daily_msg,
-            job = EXCLUDED.job,
-            fightjob = EXCLUDED.fightjob,
-            badge = EXCLUDED.badge,
-            married = EXCLUDED.married,
-            married_with = EXCLUDED.married_with,
-            married_at = EXCLUDED.married_at,
-            third_party = EXCLUDED.third_party,
-            third_party_with = EXCLUDED.third_party_with,
-            third_party_at = EXCLUDED.third_party_at,
-            autoeat = EXCLUDED.autoeat
+        ON CONFLICT (user_id) DO NOTHING
     `;
 
     const {
@@ -220,41 +210,6 @@ export async function load_inventory(userid: string): Promise<RPGInventory> {
     }, {} as { [k: string]: number });
 
     return new RPGInventory(data, userid);
-};
-
-/**
- * 保存 RPG 揹包資料 到 SQL 資料庫
- */
-export async function save_inventory(userid: string, inventory: RPGInventory): Promise<void> {
-    const table_name = "inventory" as const satisfies SQLTable;
-
-    const command = `
-        WITH deleted AS (
-            DELETE FROM ${table_name}
-            WHERE user_id = $1::bigint
-                AND item_id != ALL($2::text[])
-        )
-        INSERT INTO ${table_name} (user_id, item_id, amount)
-        SELECT $1::bigint, item_id, amount
-        FROM UNNEST($2::text[], $3::bigint[]) AS t(item_id, amount)
-        ON CONFLICT (user_id, item_id)
-            DO UPDATE SET amount = EXCLUDED.amount
-    `;
-
-    const entries = inventory
-        .entries()
-        .toArray()
-        .filter(([, amount]) => amount > 0); // 不保存數量為 0 的物品
-
-    // 拆分成兩個平行陣列
-    const item_ids = entries.map(([item_id, _]) => item_id);
-    const amounts = entries.map(([_, amount]) => amount);
-
-    const pool = getPool();
-    await pool.query(
-        command,
-        [userid, item_ids, amounts],
-    );
 };
 
 // #endregion [inventory]
