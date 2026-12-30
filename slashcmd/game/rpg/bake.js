@@ -520,7 +520,8 @@ export const bakeSlash = {
                         };
                     };
 
-                    const total_need_coal = Math.ceil(amounts.reduce((sum, amount) => sum + amount, 0) / 2);
+                    // 每項烘烤的煤炭需求為 ceil(amount / 2)，不可聚合後再取 ceil，否則多個奇數 amount 會低估
+                    const total_need_coal = amounts.reduce((sum, amount) => sum + Math.ceil(amount / 2), 0);
                     const coal_amount = inventory.get("coal") ?? 0;
 
                     if (coal_amount < total_need_coal) {
